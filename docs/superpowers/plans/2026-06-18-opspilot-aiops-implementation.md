@@ -1,0 +1,636 @@
+# OpsPilot AI 智能运维诊断平台 Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 在四周内交付一个可一键演示、可测试、可压测的高并发 AI 运维诊断平台，完成告警接入、削峰去重、证据采集、RAG、Agent 推理、SSE 展示和可观测性闭环。
+
+**Architecture:** 采用按业务能力分包的模块化单体，PostgreSQL 保存业务状态和 Outbox，Redis 负责告警风暴抑制，Kafka 异步驱动诊断。诊断引擎先从 Prometheus、Loki 和知识库收集证据，再通过受并发保护的 Spring AI ChatClient 生成结构化结果；模型不可用时返回降级报告。
+
+**Tech Stack:** Java 21、Spring Boot 4.0.0、Spring AI 2.0.0、Maven、PostgreSQL/pgvector、Redis、Kafka、Flyway、Testcontainers、Resilience4j、OpenTelemetry、Prometheus、Grafana、Loki、Thymeleaf、原生 JavaScript、k6、Docker Compose。
+
+---
+
+## 0. 文件结构
+
+```text
+opspilot-aiops/
+├── pom.xml
+├── compose.yaml
+├── .env.example
+├── src/main/java/com/opspilot/
+│   ├── OpsPilotApplication.java
+│   ├── alert/          # Webhook、告警领域模型、指纹、Redis 抑制
+│   ├── event/          # Outbox 发布与 Kafka 配置
+│   ├── diagnosis/      # 状态机、任务消费、编排与结果
+│   ├── evidence/       # Prometheus/Loki 只读客户端
+│   ├── knowledge/      # 文档导入、切块、检索与引用
+│   ├── agent/          # Spring AI 提示词、并发保护、结构化推理
+│   ├── progress/       # 进度事件、SSE、断线续传
+│   └── shared/         # ID、时钟、错误响应等跨模块基础类型
+├── src/main/resources/
+│   ├── application.yml
+│   ├── db/migration/
+│   ├── prompts/
+│   ├── templates/
+│   └── static/
+├── src/test/java/com/opspilot/
+├── demo/               # 可注入故障的示例服务及告警规则
+├── observability/      # Prometheus、Grafana、Loki 配置
+├── load-tests/         # k6 场景
+└── docs/               # 运行、演示、压测和架构文档
+```
+
+边界规则：业务模块只能通过公开 application service、record DTO 或 Spring 领域事件交互；Controller 不直接调用 Repository；Agent 不接受任意 PromQL、LogQL 或 Shell 文本。
+
+## 第一周：基础设施与可靠告警链路
+
+### Task 1: 引导工程并验证指定版本
+
+**Files:**
+- Create: `pom.xml`
+- Create: `.gitignore`
+- Create: `src/main/java/com/opspilot/OpsPilotApplication.java`
+- Create: `src/main/resources/application.yml`
+- Test: `src/test/java/com/opspilot/OpsPilotApplicationTest.java`
+
+- [ ] **Step 1: 创建 Maven 工程描述**
+
+`pom.xml` 锁定 `java.version=21`、Spring Boot `4.0.0` 和 Spring AI BOM `2.0.0`。加入 Web MVC、Validation、Actuator、Data JPA、Data Redis、Kafka、Flyway、PostgreSQL、Spring AI OpenAI model、pgvector store、Tika document reader、Resilience4j、Micrometer tracing bridge OTel、OTLP exporter、Testcontainers、ArchUnit 和 Spring Boot Test。AI 组件使用 `spring-ai-starter-model-openai`、`spring-ai-starter-vector-store-pgvector` 与 `spring-ai-tika-document-reader`。
+
+- [ ] **Step 2: 验证依赖能够解析**
+
+Run: `mvn -B -U dependency:go-offline`
+
+Expected: `BUILD SUCCESS`。若 `4.0.0` 或 `2.0.0` 无法解析，保存完整 Maven 错误并停止；未经用户确认不得修改主版本。
+
+- [ ] **Step 3: 写启动失败测试**
+
+```java
+package com.opspilot;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+
+@SpringBootTest(properties = {
+    "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"
+})
+class OpsPilotApplicationTest {
+    @Test void contextLoads() {}
+}
+```
+
+- [ ] **Step 4: 运行测试确认失败**
+
+Run: `mvn -B -Dtest=OpsPilotApplicationTest test`
+
+Expected: FAIL，原因是 `OpsPilotApplication` 尚不存在。
+
+- [ ] **Step 5: 添加最小启动类与默认配置**
+
+```java
+package com.opspilot;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class OpsPilotApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(OpsPilotApplication.class, args);
+    }
+}
+```
+
+`application.yml` 设置应用名 `opspilot`、默认 profile `local`、虚拟线程、Actuator health/info/prometheus 暴露和 `server.shutdown=graceful`。`.gitignore` 忽略 `target/`、`.idea/`、`.env`、日志和本地上传目录。
+
+- [ ] **Step 6: 运行测试并提交**
+
+Run: `mvn -B -Dtest=OpsPilotApplicationTest test`
+
+Expected: PASS。
+
+```powershell
+git add pom.xml .gitignore src
+git commit -m "build: bootstrap OpsPilot application"
+```
+
+### Task 2: 本地基础设施与数据库迁移
+
+**Files:**
+- Create: `compose.yaml`
+- Create: `.env.example`
+- Create: `src/main/resources/application-local.yml`
+- Create: `src/main/resources/db/migration/V1__baseline.sql`
+- Create: `src/test/java/com/opspilot/support/InfrastructureTest.java`
+
+- [ ] **Step 1: 写基础设施连通性测试**
+
+使用 `@ServiceConnection` 启动 `pgvector/pgvector:pg17`、`redis:7-alpine` 和 `apache/kafka:4.0.0` Testcontainers；测试执行 `SELECT 1`、Redis `PING`，并创建后删除 Kafka topic `infrastructure-test`。
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `mvn -B -Dtest=InfrastructureTest test`
+
+Expected: FAIL，原因是数据库配置和 schema 尚未创建。
+
+- [ ] **Step 3: 添加 Compose 和迁移**
+
+`compose.yaml` 定义 `postgres`、`redis`、`kafka`、`alertmanager`、`prometheus`、`loki` 和 `grafana`，全部包含 healthcheck 与具名 volume。`V1__baseline.sql` 启用 `vector` 扩展，并建立 `alert`、`alert_occurrence`、`outbox_event`、`diagnosis_task`、`diagnosis_evidence`、`diagnosis_result`、`progress_event` 和 `knowledge_document` 表；`fingerprint`、`event_id`、`alert_id` 分别具有唯一约束。
+
+- [ ] **Step 4: 启动并验证**
+
+```powershell
+Copy-Item .env.example .env
+docker compose up -d postgres redis kafka
+mvn -B -Dtest=InfrastructureTest test
+```
+
+Expected: 容器 healthy，测试 PASS。
+
+- [ ] **Step 5: 提交**
+
+```powershell
+git add compose.yaml .env.example src/main/resources src/test/java/com/opspilot/support
+git commit -m "build: add local data infrastructure"
+```
+
+### Task 3: 告警指纹与领域模型
+
+**Files:**
+- Create: `src/main/java/com/opspilot/alert/domain/AlertFingerprint.java`
+- Create: `src/main/java/com/opspilot/alert/domain/IncomingAlert.java`
+- Create: `src/main/java/com/opspilot/alert/domain/AlertEntity.java`
+- Create: `src/main/java/com/opspilot/alert/infra/AlertRepository.java`
+- Test: `src/test/java/com/opspilot/alert/domain/AlertFingerprintTest.java`
+
+- [ ] **Step 1: 写指纹测试**
+
+```java
+@Test
+void fingerprint_is_stable_when_label_order_changes() {
+    var a = IncomingAlert.sample("checkout", "prod", "HighLatency",
+        Map.of("zone", "cn-a", "instance", "10.0.0.1"));
+    var b = IncomingAlert.sample("checkout", "prod", "HighLatency",
+        new LinkedHashMap<>(Map.of("instance", "10.0.0.1", "zone", "cn-a")));
+    assertThat(AlertFingerprint.from(a)).isEqualTo(AlertFingerprint.from(b));
+}
+```
+
+再覆盖：不同环境、规则或稳定标签必须产生不同指纹；`pod`、`timestamp` 等易变标签不得进入指纹。
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `mvn -B -Dtest=AlertFingerprintTest test`
+
+Expected: FAIL，类型不存在。
+
+- [ ] **Step 3: 实现 SHA-256 指纹**
+
+`AlertFingerprint.from` 将 `service|environment|rule|sortedStableLabels` 转为 UTF-8，计算 SHA-256 小写十六进制；稳定标签白名单为 `cluster`、`namespace`、`zone`、`severity`。
+
+- [ ] **Step 4: 运行测试并提交**
+
+Run: `mvn -B -Dtest=AlertFingerprintTest test`
+
+Expected: PASS。
+
+```powershell
+git add src/main/java/com/opspilot/alert src/test/java/com/opspilot/alert
+git commit -m "feat: model alerts and stable fingerprints"
+```
+
+### Task 4: Webhook、Redis 去重与限流
+
+**Files:**
+- Create: `src/main/java/com/opspilot/alert/api/AlertWebhookController.java`
+- Create: `src/main/java/com/opspilot/alert/api/AlertmanagerPayload.java`
+- Create: `src/main/java/com/opspilot/alert/application/AlertIngestionService.java`
+- Create: `src/main/java/com/opspilot/alert/application/AlertSuppressionPort.java`
+- Create: `src/main/java/com/opspilot/alert/infra/RedisAlertSuppressionAdapter.java`
+- Create: `src/main/resources/redis/accept-alert.lua`
+- Test: `src/test/java/com/opspilot/alert/api/AlertWebhookControllerTest.java`
+- Test: `src/test/java/com/opspilot/alert/infra/RedisAlertSuppressionAdapterTest.java`
+
+- [ ] **Step 1: 写 API 与 Redis 原子行为测试**
+
+MockMvc 测试 `POST /api/v1/alerts/webhook`：合法 payload 返回 `202` 和 `alertId`；缺少 service 返回 `400`。Redis 集成测试要求相同指纹首次返回 `ACCEPTED`，窗口内再次返回 `DUPLICATE` 并将 count 从 1 增至 2，超过每秒阈值返回 `RATE_LIMITED`。
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `mvn -B -Dtest=AlertWebhookControllerTest,RedisAlertSuppressionAdapterTest test`
+
+Expected: FAIL，Controller 与 Adapter 不存在。
+
+- [ ] **Step 3: 实现原子脚本与接入服务**
+
+Lua 脚本在一个执行单元内完成全局秒级计数、指纹窗口计数和首次标记；返回三元组 `{decision,count,ttl}`。`AlertIngestionService` 只在 `ACCEPTED` 时保存告警并创建 Outbox；`DUPLICATE` 仅增加 occurrence；`RATE_LIMITED` 返回 429，不调用数据库或模型。
+
+- [ ] **Step 4: 运行测试并提交**
+
+Run: `mvn -B -Dtest=AlertWebhookControllerTest,RedisAlertSuppressionAdapterTest test`
+
+Expected: PASS。
+
+```powershell
+git add src/main/java/com/opspilot/alert src/main/resources/redis src/test/java/com/opspilot/alert
+git commit -m "feat: ingest and suppress alert storms"
+```
+
+### Task 5: Transactional Outbox 与 Kafka 投递
+
+**Files:**
+- Create: `src/main/java/com/opspilot/event/OutboxEventEntity.java`
+- Create: `src/main/java/com/opspilot/event/OutboxEventRepository.java`
+- Create: `src/main/java/com/opspilot/event/OutboxPublisher.java`
+- Create: `src/main/java/com/opspilot/event/KafkaTopics.java`
+- Create: `src/main/java/com/opspilot/event/KafkaConfiguration.java`
+- Test: `src/test/java/com/opspilot/event/OutboxPublisherTest.java`
+
+- [ ] **Step 1: 写可靠投递测试**
+
+测试告警和 Outbox 在同一事务提交；发布成功后 `published_at` 非空；Kafka 失败时记录仍未发布；重复调度不会再次发送已发布事件。消息 key 必须为 `service`，value 必须包含唯一 `eventId` 与 `alertId`。
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `mvn -B -Dtest=OutboxPublisherTest test`
+
+Expected: FAIL，发布器不存在。
+
+- [ ] **Step 3: 实现发布器**
+
+`OutboxPublisher` 每 500ms 用 `FOR UPDATE SKIP LOCKED` 领取最多 100 条未发布事件，调用 `KafkaTemplate.send(...).get(3, SECONDS)`，成功后写入 `published_at`；topic 为 `alert.accepted.v1`，默认 6 分区、复制因子在本地为 1。
+
+- [ ] **Step 4: 运行测试并提交**
+
+Run: `mvn -B -Dtest=OutboxPublisherTest test`
+
+Expected: PASS。
+
+```powershell
+git add src/main/java/com/opspilot/event src/test/java/com/opspilot/event
+git commit -m "feat: publish alerts through transactional outbox"
+```
+
+## 第二周：诊断状态机、观测工具与 RAG
+
+### Task 6: 幂等诊断消费与状态机
+
+**Files:**
+- Create: `src/main/java/com/opspilot/diagnosis/domain/DiagnosisStatus.java`
+- Create: `src/main/java/com/opspilot/diagnosis/domain/DiagnosisTaskEntity.java`
+- Create: `src/main/java/com/opspilot/diagnosis/domain/DiagnosisStateMachine.java`
+- Create: `src/main/java/com/opspilot/diagnosis/infra/DiagnosisTaskRepository.java`
+- Create: `src/main/java/com/opspilot/diagnosis/application/AlertAcceptedConsumer.java`
+- Create: `src/main/java/com/opspilot/event/KafkaErrorConfiguration.java`
+- Test: `src/test/java/com/opspilot/diagnosis/domain/DiagnosisStateMachineTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/application/AlertAcceptedConsumerTest.java`
+
+- [ ] **Step 1: 写状态与重复消费测试**
+
+允许的主路径为 `PENDING -> COLLECTING_EVIDENCE -> RETRIEVING_KNOWLEDGE -> REASONING -> SUCCEEDED`；任意非终态可进入 `DEGRADED` 或 `FAILED`；终态不可迁移。相同 `eventId` 消费两次只能创建一个任务并只发出一次首个进度事件。可重试异常按 1 秒、2 秒、4 秒退避三次，随后消息进入 `alert.accepted.v1.dlt`；不可重试的 schema 错误直接进入死信主题。
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `mvn -B -Dtest=DiagnosisStateMachineTest,AlertAcceptedConsumerTest test`
+
+Expected: FAIL。
+
+- [ ] **Step 3: 实现状态机和消费者**
+
+状态机以显式 `Map<DiagnosisStatus, Set<DiagnosisStatus>>` 校验迁移，非法迁移抛 `IllegalStateException`。消费者在短事务内按 `eventId` 插入任务，依赖数据库唯一约束处理并发重复；ack 仅在事务成功后完成。`KafkaErrorConfiguration` 使用 `DefaultErrorHandler` 和 `DeadLetterPublishingRecoverer` 落入固定 DLT，并为死信消息添加原 topic、partition、offset 和异常类型 header。
+
+- [ ] **Step 4: 运行测试并提交**
+
+Run: `mvn -B -Dtest=DiagnosisStateMachineTest,AlertAcceptedConsumerTest test`
+
+Expected: PASS。
+
+```powershell
+git add src/main/java/com/opspilot/diagnosis src/test/java/com/opspilot/diagnosis
+git commit -m "feat: add idempotent diagnosis state machine"
+```
+
+### Task 7: Prometheus 与 Loki 受控只读客户端
+
+**Files:**
+- Create: `src/main/java/com/opspilot/evidence/EvidenceQuery.java`
+- Create: `src/main/java/com/opspilot/evidence/EvidenceItem.java`
+- Create: `src/main/java/com/opspilot/evidence/PrometheusEvidenceClient.java`
+- Create: `src/main/java/com/opspilot/evidence/LokiEvidenceClient.java`
+- Create: `src/main/java/com/opspilot/evidence/QueryTemplateRegistry.java`
+- Test: `src/test/java/com/opspilot/evidence/EvidenceClientTest.java`
+
+- [ ] **Step 1: 写 WireMock 契约测试**
+
+覆盖 Prometheus `/api/v1/query_range` 和 Loki `/loki/api/v1/query_range` 的成功、空结果、429、500 与超时；断言请求只能来自 `QueryTemplateRegistry`，时间范围最大 30 分钟，每类证据最多返回 50 条。
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `mvn -B -Dtest=EvidenceClientTest test`
+
+Expected: FAIL。
+
+- [ ] **Step 3: 实现模板化查询**
+
+注册 `http-latency-p95`、`http-error-rate`、`jvm-heap`、`db-pool-pending` 四个 PromQL 模板和 `service-error-logs`、`trace-logs` 两个 LogQL 模板。输入仅为 service、environment、traceId 和起止时间；使用 `RestClient`，连接超时 1 秒、读取超时 3 秒。
+
+- [ ] **Step 4: 运行测试并提交**
+
+Run: `mvn -B -Dtest=EvidenceClientTest test`
+
+Expected: PASS。
+
+```powershell
+git add src/main/java/com/opspilot/evidence src/test/java/com/opspilot/evidence
+git commit -m "feat: collect guarded operational evidence"
+```
+
+### Task 8: 文档导入、切块与向量检索
+
+**Files:**
+- Create: `src/main/java/com/opspilot/knowledge/KnowledgeDocumentService.java`
+- Create: `src/main/java/com/opspilot/knowledge/DocumentParser.java`
+- Create: `src/main/java/com/opspilot/knowledge/KnowledgeChunker.java`
+- Create: `src/main/java/com/opspilot/knowledge/KnowledgeRetriever.java`
+- Create: `src/main/java/com/opspilot/knowledge/KnowledgeCitation.java`
+- Create: `src/main/java/com/opspilot/knowledge/KnowledgeController.java`
+- Test: `src/test/java/com/opspilot/knowledge/KnowledgeChunkerTest.java`
+- Test: `src/test/java/com/opspilot/knowledge/KnowledgeRetrieverTest.java`
+
+- [ ] **Step 1: 写切块与引用测试**
+
+Markdown 按标题边界切分，目标块 700 字符、重叠 100 字符；PDF 提取后沿用相同切块策略。每个 chunk metadata 必须包含 `documentId`、`title`、`source`、`section`、`chunkIndex`。检索只返回相似度达到 `0.72` 的前 5 条，并保留引用信息。
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `mvn -B -Dtest=KnowledgeChunkerTest,KnowledgeRetrieverTest test`
+
+Expected: FAIL。
+
+- [ ] **Step 3: 实现导入与检索**
+
+上传接口限制 Markdown/PDF、单文件 10MB；先计算 SHA-256 防重复，再解析、切块并写入 `VectorStore`。`KnowledgeRetriever.search(query)` 返回不可变的 `List<KnowledgeCitation>`，无结果时返回空列表而非虚构内容。
+
+- [ ] **Step 4: 运行测试并提交**
+
+Run: `mvn -B -Dtest=KnowledgeChunkerTest,KnowledgeRetrieverTest test`
+
+Expected: PASS。
+
+```powershell
+git add src/main/java/com/opspilot/knowledge src/test/java/com/opspilot/knowledge
+git commit -m "feat: ingest and retrieve operational knowledge"
+```
+
+## 第三周：AI 编排、实时进度与演示工作台
+
+### Task 9: 证据优先的 AI 诊断编排
+
+**Files:**
+- Create: `src/main/java/com/opspilot/agent/DiagnosisPromptFactory.java`
+- Create: `src/main/java/com/opspilot/agent/ModelConcurrencyGuard.java`
+- Create: `src/main/java/com/opspilot/agent/AiDiagnosisClient.java`
+- Create: `src/main/java/com/opspilot/agent/DiagnosisReport.java`
+- Create: `src/main/java/com/opspilot/diagnosis/application/DiagnosisOrchestrator.java`
+- Create: `src/main/resources/prompts/diagnosis-system.st`
+- Test: `src/test/java/com/opspilot/agent/AiDiagnosisClientTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/application/DiagnosisOrchestratorTest.java`
+
+- [ ] **Step 1: 写结构化输出与降级测试**
+
+`DiagnosisReport` 必须包含 `summary`、1 至 3 个 `RootCauseCandidate`、`evidenceIds`、`confidence`（0 至 1）、`actions` 和 `citations`。模型超时、无许可或 JSON 解析失败时，编排器进入 `DEGRADED`，返回已采集证据摘要且不生成根因断言。并发测试同时发起 20 个调用，实际进入模型客户端的调用数不得超过配置值 4。
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `mvn -B -Dtest=AiDiagnosisClientTest,DiagnosisOrchestratorTest test`
+
+Expected: FAIL。
+
+- [ ] **Step 3: 实现提示词、并发闸门和编排**
+
+系统提示明确要求“只根据 evidence 和 citations 推断；缺失证据必须说明；不得建议执行未授权命令”。`ModelConcurrencyGuard` 使用公平 `Semaphore(4)`，等待 2 秒失败后触发降级。ChatClient 使用结构化实体映射；Resilience4j 配置 8 秒超时、最多 2 次重试和 50% 失败率熔断。
+
+- [ ] **Step 4: 运行测试并提交**
+
+Run: `mvn -B -Dtest=AiDiagnosisClientTest,DiagnosisOrchestratorTest test`
+
+Expected: PASS。
+
+```powershell
+git add src/main/java/com/opspilot/agent src/main/java/com/opspilot/diagnosis/application src/main/resources/prompts src/test
+git commit -m "feat: orchestrate evidence-grounded AI diagnosis"
+```
+
+### Task 10: 进度事件、SSE 断线续传与查询 API
+
+**Files:**
+- Create: `src/main/java/com/opspilot/progress/ProgressEventService.java`
+- Create: `src/main/java/com/opspilot/progress/ProgressEventRepository.java`
+- Create: `src/main/java/com/opspilot/progress/DiagnosisProgressController.java`
+- Create: `src/main/java/com/opspilot/diagnosis/api/DiagnosisQueryController.java`
+- Create: `src/main/java/com/opspilot/diagnosis/api/DiagnosisDetailResponse.java`
+- Create: `src/main/java/com/opspilot/diagnosis/api/DiagnosisFeedbackController.java`
+- Create: `src/main/java/com/opspilot/diagnosis/domain/DiagnosisFeedbackEntity.java`
+- Create: `src/main/resources/db/migration/V2__diagnosis_feedback.sql`
+- Test: `src/test/java/com/opspilot/progress/DiagnosisProgressControllerTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/api/DiagnosisFeedbackControllerTest.java`
+
+- [ ] **Step 1: 写 SSE 行为测试**
+
+首次连接 `/api/v1/diagnoses/{id}/events` 依次收到持久化事件；携带 `Last-Event-ID: 3` 时只返回序号大于 3 的事件；每 15 秒发送 heartbeat；任务进入终态后发送 `complete` 并关闭连接。反馈接口 `POST /api/v1/diagnoses/{id}/feedback` 只接受 `HELPFUL` 或 `NOT_HELPFUL` 和最多 500 字的 comment；同一诊断与匿名 session 只能保留一条反馈。
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `mvn -B -Dtest=DiagnosisProgressControllerTest,DiagnosisFeedbackControllerTest test`
+
+Expected: FAIL。
+
+- [ ] **Step 3: 实现进度流与查询**
+
+进度先持久化再推送；单节点使用内存 emitter registry，断线恢复从 PostgreSQL 读取。查询 API 提供分页告警列表和单个诊断详情，证据与引用按采集顺序返回，不暴露内部 prompt 或密钥。`V2__diagnosis_feedback.sql` 建立反馈表和 `(diagnosis_id, session_id)` 唯一约束，Controller 对重复提交执行更新而不是新增。
+
+- [ ] **Step 4: 运行测试并提交**
+
+Run: `mvn -B -Dtest=DiagnosisProgressControllerTest,DiagnosisFeedbackControllerTest test`
+
+Expected: PASS。
+
+```powershell
+git add src/main/java/com/opspilot/progress src/main/java/com/opspilot/diagnosis/api src/main/java/com/opspilot/diagnosis/domain/DiagnosisFeedbackEntity.java src/main/resources/db/migration/V2__diagnosis_feedback.sql src/test/java/com/opspilot/progress src/test/java/com/opspilot/diagnosis/api/DiagnosisFeedbackControllerTest.java
+git commit -m "feat: stream resumable diagnosis progress"
+```
+
+### Task 11: 简洁诊断工作台
+
+**Files:**
+- Create: `src/main/java/com/opspilot/workbench/WorkbenchController.java`
+- Create: `src/main/resources/templates/index.html`
+- Create: `src/main/resources/templates/diagnosis.html`
+- Create: `src/main/resources/static/app.css`
+- Create: `src/main/resources/static/diagnosis.js`
+- Test: `src/test/java/com/opspilot/workbench/WorkbenchControllerTest.java`
+
+- [ ] **Step 1: 写页面烟雾测试**
+
+验证 `/` 返回 200，包含告警列表容器；`/diagnoses/{id}` 返回 200，包含状态、时间线、证据、引用、根因候选和处置建议区域；未知 ID 返回 404 页面。
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `mvn -B -Dtest=WorkbenchControllerTest test`
+
+Expected: FAIL。
+
+- [ ] **Step 3: 实现无构建链工作台**
+
+使用 Thymeleaf 服务端渲染和原生 `EventSource`。状态色仅作辅助，文本始终显示；诊断页将 evidence ID 与引用来源做可点击对应；移动端保持单列可读。前端不引入 Node 构建系统。
+
+- [ ] **Step 4: 运行测试并提交**
+
+Run: `mvn -B -Dtest=WorkbenchControllerTest test`
+
+Expected: PASS。
+
+```powershell
+git add src/main/java/com/opspilot/workbench src/main/resources/templates src/main/resources/static src/test/java/com/opspilot/workbench
+git commit -m "feat: add live diagnosis workbench"
+```
+
+### Task 12: 可重复故障演示
+
+**Files:**
+- Create: `demo/pom.xml`
+- Create: `demo/src/main/java/com/opspilot/demo/DemoApplication.java`
+- Create: `demo/src/main/java/com/opspilot/demo/CheckoutController.java`
+- Create: `demo/src/main/java/com/opspilot/demo/FaultController.java`
+- Create: `demo/src/test/java/com/opspilot/demo/FaultScenarioTest.java`
+- Create: `observability/prometheus/prometheus.yml`
+- Create: `observability/prometheus/alerts.yml`
+- Create: `observability/alertmanager/alertmanager.yml`
+- Create: `docs/demo-script.md`
+
+- [ ] **Step 1: 写故障场景测试**
+
+正常模式下 `/checkout` P95 小于 100ms；调用 `POST /internal/faults/latency?enabled=true` 后响应延迟为 800ms 至 1200ms；关闭后恢复。故障接口仅在 `demo` profile 启用。
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `mvn -B -f demo/pom.xml test`
+
+Expected: FAIL。
+
+- [ ] **Step 3: 实现示例服务与告警规则**
+
+Prometheus 每 5 秒采集 demo 服务；规则 `DemoCheckoutHighLatency` 在 P95 超过 500ms 持续 30 秒时发送至 Alertmanager。`alertmanager.yml` 将告警转发至 `http://opspilot:8080/api/v1/alerts/webhook`，本地演示等待时间为 5 秒。`docs/demo-script.md` 给出启动、导入运行手册、开启故障、观察诊断、关闭故障的准确命令。
+
+- [ ] **Step 4: 运行测试并提交**
+
+Run: `mvn -B -f demo/pom.xml test`
+
+Expected: PASS。
+
+```powershell
+git add demo observability/prometheus docs/demo-script.md
+git commit -m "feat: add reproducible latency incident demo"
+```
+
+## 第四周：可观测性、压测与交付包装
+
+### Task 13: 指标、追踪、Grafana 与故障测试
+
+**Files:**
+- Create: `src/main/java/com/opspilot/observability/OpsPilotMetrics.java`
+- Create: `observability/grafana/provisioning/datasources/datasources.yml`
+- Create: `observability/grafana/provisioning/dashboards/dashboards.yml`
+- Create: `observability/grafana/dashboards/opspilot.json`
+- Create: `observability/loki/loki.yml`
+- Test: `src/test/java/com/opspilot/observability/OpsPilotMetricsTest.java`
+- Test: `src/test/java/com/opspilot/resilience/DependencyFailureTest.java`
+
+- [ ] **Step 1: 写指标与故障测试**
+
+断言存在 `opspilot_alerts_received_total`、`opspilot_alerts_suppressed_total`、`opspilot_diagnosis_duration_seconds`、`opspilot_model_inflight`、`opspilot_model_failures_total` 和 `opspilot_kafka_consumer_lag`。使用 Toxiproxy 模拟模型超时、Redis 断连和 Kafka 重复消息，分别断言降级、数据库唯一约束兜底和单任务结果。
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `mvn -B -Dtest=OpsPilotMetricsTest,DependencyFailureTest test`
+
+Expected: FAIL。
+
+- [ ] **Step 3: 实现指标和仪表盘**
+
+Grafana 面板至少包含接入 QPS、P95、抑制率、Kafka lag、各诊断阶段耗时、模型并发、模型失败率和终态分布。日志输出 JSON，并自动携带 `traceId`、`alertId`、`diagnosisId`。
+
+- [ ] **Step 4: 运行全部自动化测试并提交**
+
+Run: `mvn -B verify`
+
+Expected: `BUILD SUCCESS`，无失败或跳过的关键集成测试。
+
+```powershell
+git add src observability
+git commit -m "feat: add platform observability and resilience tests"
+```
+
+### Task 14: k6 压测、验收和项目文档
+
+**Files:**
+- Create: `load-tests/webhook-normal.js`
+- Create: `load-tests/alert-storm.js`
+- Create: `load-tests/README.md`
+- Create: `docs/load-test-report.md`
+- Create: `docs/architecture.md`
+- Create: `docs/rag-evaluation.md`
+- Create: `README.md`
+- Modify: `compose.yaml`
+
+- [ ] **Step 1: 编写两类可重复压测**
+
+`webhook-normal.js` 在 60 秒内逐步升至 1000 VUs，使用不同指纹；阈值为 `http_req_failed < 1%`、`p(95) < 100ms`。`alert-storm.js` 使用同一指纹发送 10,000 次请求，断言系统只创建一个诊断任务且抑制率超过 90%。脚本通过环境变量读取 base URL，不包含凭据。
+
+- [ ] **Step 2: 建立压测前基线**
+
+```powershell
+docker compose up -d --build
+k6 run load-tests/webhook-normal.js
+k6 run load-tests/alert-storm.js
+```
+
+Expected: 两份完整 k6 summary。将硬件、JVM 参数、容器资源、吞吐、P50/P95/P99、错误率、抑制率和 Kafka lag 写入 `docs/load-test-report.md`。
+
+- [ ] **Step 3: 只针对实测瓶颈优化并复测**
+
+按指标证据选择一项最小优化，例如数据库批量 Outbox、Redis 脚本键分散或 Kafka consumer 并发；在报告中记录瓶颈证据、改动、前后数据和副作用。不得为了好看删除失败样本。
+
+- [ ] **Step 4: 执行最终验收**
+
+```powershell
+mvn -B clean verify
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+```
+
+Expected: Maven `BUILD SUCCESS`；Compose 配置合法；postgres、redis、kafka、alertmanager、prometheus、loki、grafana、opspilot 和 demo 均 healthy。按 `docs/demo-script.md` 完整演示一次，并确认模型不可用时仍产生 `DEGRADED` 报告。
+
+- [ ] **Step 5: 完成交付文档**
+
+`README.md` 包含项目价值、架构图、功能、快速启动、演示 GIF/视频链接、测试命令、压测结果和安全边界。`docs/rag-evaluation.md` 保存约 30 个问题的检索命中率和引用准确率；简历只引用最终实测数字。
+
+- [ ] **Step 6: 提交最终交付物**
+
+```powershell
+git add README.md compose.yaml load-tests docs observability
+git commit -m "docs: complete OpsPilot delivery evidence"
+git status --short
+```
+
+Expected: 工作区为空。
+
+## 1 个月执行节奏
+
+- 第 1 周完成 Task 1–5：每天至少一次绿色提交，周末能接收告警并可靠进入 Kafka。
+- 第 2 周完成 Task 6–8：周末能从真实 Prometheus/Loki 和知识库返回带引用的证据包。
+- 第 3 周完成 Task 9–12：周末能演示故障触发到诊断结论的完整闭环。
+- 第 4 周完成 Task 13–14：以自动化测试、压测报告、仪表盘和演示材料完成项目包装。
+
+每日结束前运行受影响模块测试；每个任务结束后提交。若延期，按 k3s、第二故障、重排、多模型路由的顺序删除增强项，不得删除幂等、降级、证据引用和压测。
