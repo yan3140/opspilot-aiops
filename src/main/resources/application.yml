@@ -1,0 +1,31 @@
+spring:
+  application:
+    name: opspilot
+  profiles:
+    default: local
+  threads:
+    virtual:
+      enabled: true
+  ai:
+    model:
+      audio:
+        speech: none
+        transcription: none
+      chat: none
+      embedding: none
+      image: none
+      moderation: none
+    vectorstore:
+      type: none
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include:
+          - health
+          - info
+          - prometheus
+
+server:
+  shutdown: graceful
