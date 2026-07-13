@@ -64,7 +64,7 @@ Flyway 把 schema 变更按版本保存。Flyway 11 将 PostgreSQL 支持拆到 
 
 ### Redis 外部化认证
 
-已有 Redis 启用认证时，密码不得写进 YAML 或 Git。`application-local.yml` 使用环境变量，开发者可在 IDE Run Configuration 或本机环境中设置。没有密码或密码不匹配时，不能将“端口可达”误说成“业务连接已验证”。
+已有 Redis 启用认证时，密码不得写进 YAML 或 Git。`application-local.yml` 使用环境变量并导入被忽略的本地 `.env`，开发者也可在 IDE Run Configuration 或本机环境中设置。没有密码或密码不匹配时，不能将“端口可达”误说成“业务连接已验证”。本次用户修正凭据后认证 `PING` 返回 `PONG`，并已从 profile 迁移到 `.env`。
 
 ## 5. 关键代码讲解
 
@@ -99,7 +99,7 @@ Flyway 降低 schema 漂移风险，Testcontainers 降低“开发机依赖碰�
 3. 虚拟机 Docker Hub 拉取超时：旧代理 `192.168.25.1:7897` 不可用。用 SSH 反向隧道将虚拟机 `127.0.0.1:7897` 连接到宿主机代理 `127.0.0.1:10090`，镜像拉取成功。
 4. Flyway 报 PostgreSQL 17 不支持：加入 `flyway-database-postgresql`。
 5. Redis `6379` 被原生服务占用：用户要求复用它，因此删除 Compose Redis 而非停止既有服务。
-6. 用户在本地 profile 填入 Redis 凭据后，`AUTH <password>` 与 `AUTH default <password>` 均失败。这表明密码、ACL 用户名或实际 Redis 实例不匹配；未输出凭据，且没有提交该用户修改。
+6. 用户在本地 profile 填入 Redis 凭据后，首次 `AUTH <password>` 与 `AUTH default <password>` 均失败。更正凭据后认证 `PING` 返回 `PONG`。未输出凭据，且没有提交该用户修改。
 
 每个临时 Python 脚本均在执行结束后自删除；未留下密码、代理凭据或临时测试容器。
 
@@ -116,7 +116,7 @@ Flyway 降低 schema 漂移风险，Testcontainers 降低“开发机依赖碰�
    - PostgreSQL healthy；Kafka healthy；未创建 OpsPilot Redis 容器。
 4. 既有 Linux Redis `redis-cli ... ping`
    - 未认证时返回 `NOAUTH Authentication required.`；认证密码未提供，故这不是通过项。
-   - 后续从用户本地 profile 读取凭据并尝试 `AUTH <password>`、`AUTH default <password>`，两者均失败；真实 Redis 认证仍未通过。
+   - 后续从用户本地 profile 读取凭据并尝试 `AUTH <password>`、`AUTH default <password>`，首次均失败；更正凭据后认证 `PING` 返回 `PONG`。
 5. `mvn -B -Dtest=OpsPilotApplicationTest test`
    - `Tests run: 1, Failures: 0, Errors: 0, Skipped: 0`。
 

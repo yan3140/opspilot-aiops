@@ -1,4 +1,6 @@
 spring:
+  config:
+    import: optional:file:.env[.properties]
   datasource:
     url: jdbc:postgresql://${OPSPILOT_POSTGRES_HOST:192.168.25.129}:${OPSPILOT_POSTGRES_PORT:5432}/${OPSPILOT_POSTGRES_DATABASE:opspilot}
     username: ${OPSPILOT_POSTGRES_USERNAME:opspilot}
@@ -7,6 +9,6 @@ spring:
     redis:
       host: ${OPSPILOT_REDIS_HOST:192.168.25.129}
       port: ${OPSPILOT_REDIS_PORT:6379}
-      password: ${OPSPILOT_REDIS_PASSWORD:}
+      password: ${OPSPILOT_REDIS_PASSWORD}
   kafka:
     bootstrap-servers: ${OPSPILOT_KAFKA_BOOTSTRAP_SERVERS:192.168.25.129:9092}

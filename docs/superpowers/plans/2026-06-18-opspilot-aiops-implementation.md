@@ -116,7 +116,7 @@ git commit -m "build: bootstrap OpsPilot application"
 
 ### Task 2: 本地基础设施与数据库迁移
 
-**Status:** 已完成（用户调整后的范围）。2026-07-13 已验证 Docker Engine 29.3.0，并通过仅绑定虚拟机 loopback 的 Docker API 和 SSH 隧道让 Testcontainers 连接远程 daemon；宿主机本地代理经 SSH 反向隧道成功用于镜像拉取。用户明确要求复用 Linux 原生 Redis，因此 Compose 只常驻 PostgreSQL 与 Kafka，`application-local.yml` 指向既有 `6379`，并通过 `OPSPILOT_REDIS_PASSWORD` 接收认证信息；Testcontainers Redis 已验证。2026-07-13 用户在本地 profile 填入的 Redis 凭据分别以 `AUTH <password>` 与 `AUTH default <password>` 尝试均失败，故既有 Redis 的认证连接仍未验证，且含密码的用户本地修改不得提交。
+**Status:** 已完成（用户调整后的范围）。2026-07-13 已验证 Docker Engine 29.3.0，并通过仅绑定虚拟机 loopback 的 Docker API 和 SSH 隧道让 Testcontainers 连接远程 daemon；宿主机本地代理经 SSH 反向隧道成功用于镜像拉取。用户明确要求复用 Linux 原生 Redis，因此 Compose 只常驻 PostgreSQL 与 Kafka，`application-local.yml` 指向既有 `6379`，并通过 `OPSPILOT_REDIS_PASSWORD` 接收认证信息；Testcontainers Redis 已验证。2026-07-13 更正 Redis 凭据后，认证 `PING` 返回 `PONG`，并已迁移至被 Git 忽略的根目录 `.env`；受版本控制的 profile 不含密码。
 
 **Files:**
 - Create: `compose.yaml`
