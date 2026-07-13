@@ -116,6 +116,8 @@ git commit -m "build: bootstrap OpsPilot application"
 
 ### Task 2: 本地基础设施与数据库迁移
 
+**Status:** 暂缓。2026-07-13 用户确认 Docker 暂时在虚拟机内，本机不做 Docker/Compose 部署；本 Task 依赖 Docker Compose、Testcontainers 与 Flyway 真实验证，未满足完成门槛前不得标记完成。恢复条件：当前开发环境可执行 docker version，或提供可用的远程 Docker/VM 连接方式。
+
 **Files:**
 - Create: `compose.yaml`
 - Create: `.env.example`
