@@ -158,6 +158,8 @@ git commit -m "build: add local data infrastructure"
 
 ### Task 3: 告警指纹与领域模型
 
+**Status**: 已完成（2026-07-13）
+
 **Files:**
 - Create: `src/main/java/com/opspilot/alert/domain/AlertFingerprint.java`
 - Create: `src/main/java/com/opspilot/alert/domain/IncomingAlert.java`
@@ -165,7 +167,7 @@ git commit -m "build: add local data infrastructure"
 - Create: `src/main/java/com/opspilot/alert/infra/AlertRepository.java`
 - Test: `src/test/java/com/opspilot/alert/domain/AlertFingerprintTest.java`
 
-- [ ] **Step 1: 写指纹测试**
+- [x] **Step 1: 写指纹测试**
 
 ```java
 @Test
@@ -180,17 +182,17 @@ void fingerprint_is_stable_when_label_order_changes() {
 
 再覆盖：不同环境、规则或稳定标签必须产生不同指纹；`pod`、`timestamp` 等易变标签不得进入指纹。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `mvn -B -Dtest=AlertFingerprintTest test`
 
 Expected: FAIL，类型不存在。
 
-- [ ] **Step 3: 实现 SHA-256 指纹**
+- [x] **Step 3: 实现 SHA-256 指纹**
 
 `AlertFingerprint.from` 将 `service|environment|rule|sortedStableLabels` 转为 UTF-8，计算 SHA-256 小写十六进制；稳定标签白名单为 `cluster`、`namespace`、`zone`、`severity`。
 
-- [ ] **Step 4: 运行测试并提交**
+- [x] **Step 4: 运行测试并提交**
 
 Run: `mvn -B -Dtest=AlertFingerprintTest test`
 
