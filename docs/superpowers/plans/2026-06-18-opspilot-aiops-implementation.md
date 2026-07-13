@@ -116,7 +116,7 @@ git commit -m "build: bootstrap OpsPilot application"
 
 ### Task 2: 本地基础设施与数据库迁移
 
-**Status:** 暂缓。2026-07-13 用户确认 Docker 暂时在虚拟机内，本机不做 Docker/Compose 部署；本 Task 依赖 Docker Compose、Testcontainers 与 Flyway 真实验证，未满足完成门槛前不得标记完成。恢复条件：当前开发环境可执行 docker version，或提供可用的远程 Docker/VM 连接方式。
+**Status:** 已跳过（用户明确要求，非完成）。2026-07-13 用户确认 Docker 暂时只在虚拟机内使用，本机不做 Docker/Compose 部署，并要求跳过本 Task。由于 Docker Compose、Testcontainers 与 Flyway 的真实验证均未执行，本 Task 不计入已完成任务，步骤保持未勾选。Task 3 可仅以无基础设施依赖的领域单元测试继续；任何依赖 PostgreSQL、Redis、Kafka、Flyway 或 pgvector 的后续功能，恢复前仍须先完成或等价验证本 Task。恢复条件：当前开发环境可执行 `docker version`，或用户提供可用的远程 Docker/VM 连接方式。
 
 **Files:**
 - Create: `compose.yaml`
