@@ -1,0 +1,74 @@
+CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE TABLE alert (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    fingerprint VARCHAR(64) NOT NULL UNIQUE,
+    service VARCHAR(128) NOT NULL,
+    environment VARCHAR(64) NOT NULL,
+    rule_name VARCHAR(256) NOT NULL,
+    labels JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE alert_occurrence (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    alert_id BIGINT NOT NULL REFERENCES alert(id),
+    observed_at TIMESTAMPTZ NOT NULL,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE outbox_event (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    event_id UUID NOT NULL UNIQUE,
+    aggregate_type VARCHAR(128) NOT NULL,
+    aggregate_id BIGINT NOT NULL,
+    event_type VARCHAR(128) NOT NULL,
+    payload JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    published_at TIMESTAMPTZ
+);
+
+CREATE TABLE diagnosis_task (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    alert_id BIGINT NOT NULL UNIQUE REFERENCES alert(id),
+    status VARCHAR(32) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE diagnosis_evidence (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    diagnosis_task_id BIGINT NOT NULL REFERENCES diagnosis_task(id),
+    source_type VARCHAR(64) NOT NULL,
+    source_reference TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE diagnosis_result (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    diagnosis_task_id BIGINT NOT NULL UNIQUE REFERENCES diagnosis_task(id),
+    summary TEXT NOT NULL,
+    confidence NUMERIC(5, 4),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE progress_event (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    diagnosis_task_id BIGINT NOT NULL REFERENCES diagnosis_task(id),
+    sequence_number BIGINT NOT NULL,
+    event_type VARCHAR(64) NOT NULL,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (diagnosis_task_id, sequence_number)
+);
+
+CREATE TABLE knowledge_document (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    source_uri TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    embedding vector(1536),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

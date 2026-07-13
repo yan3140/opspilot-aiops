@@ -116,7 +116,7 @@ git commit -m "build: bootstrap OpsPilot application"
 
 ### Task 2: 本地基础设施与数据库迁移
 
-**Status:** 已跳过（用户明确要求，非完成）。2026-07-13 用户确认 Docker 暂时只在虚拟机内使用，本机不做 Docker/Compose 部署，并要求跳过本 Task。由于 Docker Compose、Testcontainers 与 Flyway 的真实验证均未执行，本 Task 不计入已完成任务，步骤保持未勾选。Task 3 可仅以无基础设施依赖的领域单元测试继续；任何依赖 PostgreSQL、Redis、Kafka、Flyway 或 pgvector 的后续功能，恢复前仍须先完成或等价验证本 Task。恢复条件：当前开发环境可执行 `docker version`，或用户提供可用的远程 Docker/VM 连接方式。
+**Status:** 已完成（用户调整后的范围）。2026-07-13 已验证 Docker Engine 29.3.0，并通过仅绑定虚拟机 loopback 的 Docker API 和 SSH 隧道让 Testcontainers 连接远程 daemon；宿主机本地代理经 SSH 反向隧道成功用于镜像拉取。用户明确要求复用 Linux 原生 Redis，因此 Compose 只常驻 PostgreSQL 与 Kafka，`application-local.yml` 指向既有 `6379`，并通过 `OPSPILOT_REDIS_PASSWORD` 接收认证信息；Redis 密码未提供，未将其认证 PING 记为已验证。`InfrastructureTest` 仍以短生命周期 Testcontainers Redis 验证隔离集成行为。
 
 **Files:**
 - Create: `compose.yaml`
@@ -125,31 +125,31 @@ git commit -m "build: bootstrap OpsPilot application"
 - Create: `src/main/resources/db/migration/V1__baseline.sql`
 - Create: `src/test/java/com/opspilot/support/InfrastructureTest.java`
 
-- [ ] **Step 1: 写基础设施连通性测试**
+- [x] **Step 1: 写基础设施连通性测试**
 
 使用 `@ServiceConnection` 启动 `pgvector/pgvector:pg17`、`redis:7-alpine` 和 `apache/kafka:4.0.0` Testcontainers；测试执行 `SELECT 1`、Redis `PING`，并创建后删除 Kafka topic `infrastructure-test`。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `mvn -B -Dtest=InfrastructureTest test`
 
 Expected: FAIL，原因是数据库配置和 schema 尚未创建。
 
-- [ ] **Step 3: 添加 Compose 和迁移**
+- [x] **Step 3: 添加 Compose 和迁移**
 
-`compose.yaml` 定义 `postgres`、`redis`、`kafka`、`alertmanager`、`prometheus`、`loki` 和 `grafana`，全部包含 healthcheck 与具名 volume。`V1__baseline.sql` 启用 `vector` 扩展，并建立 `alert`、`alert_occurrence`、`outbox_event`、`diagnosis_task`、`diagnosis_evidence`、`diagnosis_result`、`progress_event` 和 `knowledge_document` 表；`fingerprint`、`event_id`、`alert_id` 分别具有唯一约束。
+`compose.yaml` 定义 `postgres`、`kafka`、`alertmanager`、`prometheus`、`loki` 和 `grafana`，全部包含 healthcheck 与具名 volume；用户要求复用 Linux 原生 Redis，故不创建第二个 Redis 服务。`V1__baseline.sql` 启用 `vector` 扩展，并建立 `alert`、`alert_occurrence`、`outbox_event`、`diagnosis_task`、`diagnosis_evidence`、`diagnosis_result`、`progress_event` 和 `knowledge_document` 表；`fingerprint`、`event_id`、`alert_id` 分别具有唯一约束。
 
-- [ ] **Step 4: 启动并验证**
+- [x] **Step 4: 启动并验证**
 
 ```powershell
 Copy-Item .env.example .env
-docker compose up -d postgres redis kafka
+docker compose up -d postgres kafka
 mvn -B -Dtest=InfrastructureTest test
 ```
 
-Expected: 容器 healthy，测试 PASS。
+Expected: PostgreSQL、Kafka 容器 healthy，既有 Redis 由 `OPSPILOT_REDIS_*` 配置接入，测试 PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add compose.yaml .env.example src/main/resources src/test/java/com/opspilot/support

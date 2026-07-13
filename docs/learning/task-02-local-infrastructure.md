@@ -1,221 +1,162 @@
-# Task 02：本地基础设施（已跳过，非完成）
+# Task 02：本地基础设施与数据库迁移
 
-> 状态说明：2026-07-13，用户明确要求暂时跳过 Docker 部署。本报告记录已经完成的测试先行尝试、受阻证据、相关技术的设计意图以及恢复路径；它不是 Task 02 完成报告，不能据此宣称 PostgreSQL、Redis、Kafka、Flyway 或 pgvector 已接入。
+> 完成范围：PostgreSQL/pgvector 与 Kafka 运行在 CentOS 虚拟机 Docker 中；Redis 复用该 Linux 上已有的原生服务，不创建第二个 Redis 容器。`InfrastructureTest` 仍会在测试生命周期中启动隔离 Redis，避免测试依赖既有实例的数据和认证状态。
 
 ## 1. 阶段目标
 
-Task 02 原本要为 OpsPilot 建立可重复启动的本地数据基础设施：PostgreSQL + pgvector 保存业务与向量数据，Redis 支撑去重和限流，Kafka 承接可靠事件流，Flyway 管理 schema 演进，并用 Testcontainers 把这些依赖放入自动化测试。
+本阶段为告警接入、可靠事件和知识库建立可验证的数据底座：PostgreSQL 保存业务状态，pgvector 为后续 RAG 准备向量列，Redis 承担去重/限流的外部依赖，Kafka 承担异步事件流，Flyway 保证表结构可重复创建。
 
-它位于完整链路中告警接入之前：Task 3 的稳定指纹是纯领域计算，可不依赖容器；但 Task 4 的 Redis 去重、Task 5 的 Outbox/Kafka、Task 8 的 pgvector 都不能把本 Task 当作已完成。
-
-输入是 Task 1 的 Spring Boot/Maven 工程以及实施计划。原定输出为 `compose.yaml`、本地 profile、Flyway 基线迁移和 `InfrastructureTest`。本次实际输出只有本报告和计划中的跳过状态。
+输入是 Task 1 的 Spring Boot 工程、CentOS 虚拟机 Docker 与既有 Linux Redis。输出是 Compose 描述、开发 profile、V1 迁移和真实 Testcontainers 集成测试。Task 3 的纯指纹算法不依赖这些服务；Task 4 之后的 Redis、Kafka 和数据库语义依赖本阶段。
 
 ## 2. 完成内容
 
-本次没有创建或保留以下计划内实现文件：
+- `compose.yaml`：定义 PostgreSQL、Kafka、Alertmanager、Prometheus、Loki、Grafana 及其 healthcheck/volume；本机已有 Redis，按用户要求不再定义 Redis 服务。
+- `.env.example`：提供 PostgreSQL、Kafka 广播地址和 Redis 密码环境变量模板；不含真实密码。
+- `application-local.yml`：默认连接虚拟机 `192.168.25.129` 的 PostgreSQL、Kafka 和已有 Redis `6379`，Redis 密码仅从 `OPSPILOT_REDIS_PASSWORD` 读取。
+- `V1__baseline.sql`：启用 `vector`，创建八张计划表与 `fingerprint`、`event_id`、`alert_id` 的唯一约束。
+- `InfrastructureTest`：通过 `@ServiceConnection` 启动 pgvector、Redis、Kafka，验证 SQL、Redis `PING`、Kafka topic 创建/删除和八张表。
+- `pom.xml`：加入 `flyway-database-postgresql`，使 Flyway 11 能识别 PostgreSQL 17。
 
-- `compose.yaml` 与 `.env.example`；
-- `application-local.yml`；
-- `V1__baseline.sql`；
-- `InfrastructureTest.java`。
-
-测试先行阶段曾临时编写 `InfrastructureTest`，用于启动 PostgreSQL、Redis 和 Kafka，并检查 `SELECT 1`、Redis `PING`、Kafka topic 的创建和删除。该测试在本机没有可用 Docker 运行时而失败；随后已删除临时测试，避免仓库出现一个本机必然失败、又无法完成验证的半成品。
-
-本阶段不包含 Docker Desktop 安装、虚拟机网络暴露、远程 Docker 配置、Compose 部署或替代数据库实现。这些都会改变用户当前明确限定的范围。
+虚拟机已有 Redis 返回 `NOAUTH`，因此只确认其网络可达与认证需求；未读取、输出或提交 Redis 密码，也没有宣称它的认证 PING 已验证。
 
 ## 3. 执行流程
 
-原定的验证链路如下；其中第 1 步实际执行并在 Docker 环境探测处停止。
-
-1. JUnit 启动 Testcontainers 定义的 PostgreSQL、Redis 与 Kafka 容器。
-2. Testcontainers 通过 Docker API 创建网络、容器和端口映射。
-3. Spring 的 `@ServiceConnection` 把容器连接信息注入测试 ApplicationContext。
-4. 测试连接数据库执行 `SELECT 1`，连接 Redis 执行 `PING`，再通过 Kafka AdminClient 创建并删除测试 topic。
-5. Flyway 在 PostgreSQL 上执行 `V1__baseline.sql`，使表与 `vector` 扩展成为可验证状态。
+1. Maven 启动 `InfrastructureTest`。
+2. Testcontainers 通过临时 SSH 隧道访问虚拟机 loopback Docker API。
+3. Docker 创建 pgvector、Redis、Kafka 测试容器；`@ServiceConnection` 将动态连接地址交给 Spring Boot。
+4. Flyway 执行 `V1__baseline.sql`，建立 schema 与 `vector` 扩展。
+5. 测试执行 `SELECT 1`、Redis `PING`、Kafka topic create/delete，并查询八张表。
+6. Ryuk 在测试结束时清理临时容器；Compose 中 PostgreSQL/Kafka 保持在虚拟机中运行。
 
 ```mermaid
 flowchart LR
-    T[JUnit InfrastructureTest] --> TC[Testcontainers]
-    TC --> D[Docker API]
-    D --> PG[PostgreSQL + pgvector]
-    D --> R[Redis]
+    M[Maven / JUnit] --> T[Testcontainers]
+    T --> S[SSH Docker tunnel]
+    S --> D[CentOS Docker]
+    D --> P[pgvector PostgreSQL]
     D --> K[Kafka]
-    T --> F[Flyway migration]
-    F --> PG
+    D --> R[Test Redis]
+    F[Flyway V1] --> P
+    A[application-local.yml] --> P
+    A --> K
+    A --> E[Linux existing Redis]
 ```
 
-实际流程在 `TC --> D` 处终止：本机 PATH、Docker Desktop 默认路径和 Podman 均未发现可用运行时，Testcontainers 无法创建任何容器。因此没有发生数据库事务、消息投递、网络调用或模型调用。
+事务边界在后续业务 Task 才出现；本阶段只执行 schema migration 和基础连通性操作。SSH 隧道仅用于本次验证，不把 Docker API 暴露到局域网。
 
 ## 4. 核心知识点
 
-### 4.1 Docker Compose
+### Docker Compose 与 healthcheck
 
-Docker Compose 用一个版本化的 YAML 文件描述多个协作服务、网络、卷和 healthcheck。它解决的是“每位开发者手工启动服务、参数不同”的问题。Task 02 原计划让 PostgreSQL、Redis、Kafka、Prometheus、Loki、Grafana 等服务有统一启动方式。
+Compose 版本化描述开发依赖、端口和 volume。healthcheck 检查“服务真正可用”，而不是仅检查进程存在：PostgreSQL 用 `pg_isready`，Kafka 用 `kafka-topics.sh`。本项目的 [`compose.yaml`](../../compose.yaml) 让 PostgreSQL 和 Kafka 可在虚拟机稳定运行。
 
-Compose 适合本地开发和演示，不等同于生产编排。生产环境可能使用 Kubernetes、托管数据库或独立的可观测性平台。当前没有 Compose 文件，所以不能声称这些服务存在或可一键启动。
+### Testcontainers 与 `@ServiceConnection`
 
-### 4.2 Testcontainers 与 `@ServiceConnection`
+Compose 是长期开发环境；Testcontainers 是每次测试的短生命周期真实依赖。`@ServiceConnection` 从容器推导 JDBC、Redis、Kafka 连接信息，测试不硬编码随机端口。若改用 mock，SQL 方言、Kafka broker 和 Redis 协议问题都可能被漏掉。
 
-Testcontainers 在测试期间用 Docker API 创建短生命周期真实依赖，而不是用内存替身模拟 PostgreSQL、Redis 或 Kafka。它能发现 SQL 方言、序列化协议和 Kafka 管理 API 等真实集成问题。
+### Flyway 与 PostgreSQL 模块
 
-Spring Boot 的 `@ServiceConnection` 可以从容器对象推导连接地址、端口和凭据，减少硬编码端口。代价是测试必须有可运行的 Docker daemon，启动也比纯单元测试慢。本机缺少这个前提，故正确结果是失败，而不是跳过后伪造通过。
+Flyway 把 schema 变更按版本保存。Flyway 11 将 PostgreSQL 支持拆到 `flyway-database-postgresql`；只引入 starter 会在 PostgreSQL 17.10 上报 `Unsupported Database`。该模块和 V1 迁移共同保证空库能创建相同结构。
 
-### 4.3 Flyway
+### pgvector
 
-Flyway 用带版本号的 SQL 文件管理 schema 演进，例如 `V1__baseline.sql`。它会记录已应用迁移，避免不同环境的表结构靠人工记忆漂移。Task 02 计划在基线中启用 PostgreSQL `vector` 扩展，并创建告警、Outbox、诊断和知识库相关表。
+`CREATE EXTENSION vector` 为 `knowledge_document.embedding vector(1536)` 提供类型支持。它不是本阶段的 RAG 实现；Task 8 才会写入 Embedding、建立索引并评估召回质量。
 
-不使用 Flyway 的短期做法是手工建表；代价是 CI、开发机和演示环境无法可靠重建同一 schema。Flyway 本身也需要真实数据库执行，当前尚未验证。
+### Redis 外部化认证
 
-### 4.4 pgvector
-
-pgvector 是 PostgreSQL 扩展，为向量列和相似度检索提供数据库能力。它会在 Task 8 承载知识库 Embedding 的存储与检索，而不是在本阶段实现 RAG 或模型调用。
-
-它的优势是减少早期项目的额外向量数据库运维；代价是大规模向量检索需要关注索引、召回、延迟和数据库资源隔离。当前没有安装扩展，也没有任何检索质量或性能数据。
+已有 Redis 启用认证时，密码不得写进 YAML 或 Git。`application-local.yml` 使用环境变量，开发者可在 IDE Run Configuration 或本机环境中设置。没有密码时不能将“端口可达”误说成“业务连接已验证”。
 
 ## 5. 关键代码讲解
 
-没有可保留的 Task 02 业务代码。最关键的“代码级事实”是计划中本应存在的 `InfrastructureTest`：它的价值不是测试 Java 语法，而是要求 PostgreSQL、Redis、Kafka 均能以真实协议被访问。
-
-测试的最小意图可概括为：
+[`InfrastructureTest.java`](../../src/test/java/com/opspilot/support/InfrastructureTest.java) 的三类容器均为 `static @Container`，在测试类生命周期中只启动一次。测试的末尾检查八张表，避免只证明“能连数据库”却漏掉迁移。
 
 ```java
 assertThat(jdbcTemplate.queryForObject("select 1", Integer.class)).isEqualTo(1);
-assertThat(redisTemplate.execute(connection -> connection.ping())).isEqualTo("PONG");
+assertThat(redisTemplate.execute((RedisCallback<String>) connection -> connection.ping()))
+    .isEqualTo("PONG");
 ```
 
-前者证明 JDBC 能对真实 PostgreSQL 执行 SQL；后者证明 Redis 连接可用。Kafka 则需要额外验证 AdminClient 的 topic 创建与删除。由于 Docker 环境在容器创建前失败，保留这些断言不会产生有效绿色测试，故没有提交。
+Kafka 使用 `AdminClient` 创建并删除 `infrastructure-test`，验证真实 broker 管理协议。`V1__baseline.sql` 的唯一约束为后续幂等与 Outbox 提供数据库级保护，而不是仅依赖 Java 内存判断。
 
 ## 6. 设计取舍
 
-当前决定是“记录为跳过、保留未勾选步骤”，而非“创建不经验证的配置文件后标为完成”。这符合项目的完成门槛：基础设施任务必须有真实测试证据。
+当前选择是“虚拟机 Docker + 临时 SSH 隧道”。优点是无需在 Windows 安装 Docker Desktop，也不把 Docker API 公开到局域网；成本是测试命令需要建立隧道。
 
-合理替代方案是把虚拟机 Docker daemon 以远程方式提供给宿主机，例如经受控网络连接设置 `DOCKER_HOST`，再运行 Testcontainers。这样能保留真实验证，但需要用户提供连接方式并承担网络与访问控制配置。
+另一选择是 Docker Desktop，本机工具链更直接但增加资源开销。另一选择是共享数据库/消息服务，不如 Testcontainers 可重复，且容易被历史数据污染。
 
-另一个替代方案是安装本机 Docker Desktop。它操作更直接，但与用户“Docker 在虚拟机里、暂时不做 Docker 部署”的当前选择不一致。
-
-对一个月学习项目而言，先推进 Task 3 的纯领域模型是合理的；但不能把这种推进扩展为绕过 Redis、Kafka 或数据库行为的“假集成”。真实大型系统还会把 Compose 配置、容器镜像扫描、备份、资源限制和生产编排分层管理。
+Redis 是当前用户环境的例外：不创建 Compose Redis，避免端口冲突与重复实例。一个月学习项目可接受这一取舍；生产系统会使用受管 Redis、ACL、TLS、备份和独立容量规划。
 
 ## 7. 高并发、可靠性与 AI 意义
 
-高并发方面，Redis 和 Kafka 原计划分别支撑接入侧去重/限流与异步削峰，但本阶段未启动服务，未验证并发竞争、背压、分区吞吐或限流效果。
+本阶段没有性能数据，不能声称 QPS、延迟或 Kafka 吞吐。Kafka 为 Task 5 的削峰和可靠投递提供运行环境；PostgreSQL 的唯一约束为 Task 4/5/6 的去重和幂等奠定基础。
 
-可靠性方面，Flyway 迁移与 PostgreSQL 基线原计划为 Outbox 和幂等唯一约束提供数据基础；这些表与约束尚未创建，因此没有事务一致性、重试或恢复证据。
-
-AI 方面，pgvector 仅是 Task 8 检索存储的前提。本阶段没有 Embedding、文档解析、召回评估、引用约束或模型调用。
-
-可观测性方面，Compose 中的 Prometheus、Loki、Grafana 也未实现。没有可报告的容器健康状态、资源消耗或性能数据。
+Flyway 降低 schema 漂移风险，Testcontainers 降低“开发机依赖碰巧可用”的风险。超时、重试、死信和 Outbox 尚未实现。AI 仅准备 pgvector 类型；Embedding、引用、幻觉控制与模型成本不涉及。
 
 ## 8. 问题与排查过程
 
-### 实际问题：Testcontainers 找不到 Docker 环境
+1. 本机无 Docker：最初 Testcontainers 报 `Could not find a valid Docker environment`。通过用户提供的虚拟机 Docker 和 SSH 密钥解决。
+2. Testcontainers 不支持 `ssh://` Docker URI：改为 SSH 隧道转发虚拟机 loopback Docker API，并设置 `TESTCONTAINERS_HOST_OVERRIDE` 为虚拟机 IP。
+3. 虚拟机 Docker Hub 拉取超时：旧代理 `192.168.25.1:7897` 不可用。用 SSH 反向隧道将虚拟机 `127.0.0.1:7897` 连接到宿主机代理 `127.0.0.1:10090`，镜像拉取成功。
+4. Flyway 报 PostgreSQL 17 不支持：加入 `flyway-database-postgresql`。
+5. Redis `6379` 被原生服务占用：用户要求复用它，因此删除 Compose Redis 而非停止既有服务。
 
-在修正 Testcontainers 2 的 API 编译差异后，执行基础设施测试得到：
-
-```text
-Could not find a valid Docker environment
-Tests run: 1, Failures: 0, Errors: 1, Skipped: 0
-```
-
-排查结果：本机 PATH 中没有 `docker`；`C:/Program Files/Docker/Docker/resources/bin/docker.exe` 与 Docker Desktop 默认可执行文件均不存在；`podman`、`docker-compose` 也不可用。用户随后确认 Docker 位于虚拟机，并要求跳过 Docker 部署。
-
-这说明失败是测试外部前置条件缺失，而不是 PostgreSQL SQL、Redis 命令、Kafka API 或 Flyway migration 的实现错误。修复不是修改断言或标注 `@Disabled`，而是在恢复阶段提供可用 Docker daemon 后，从 RED 测试重新开始。
-
-最可能的后续问题包括：镜像拉取失败、容器 healthcheck 超时、Flyway SQL 与 PostgreSQL 版本不兼容。分别应检查 Docker 日志/网络、容器 health 状态，以及 Flyway 的迁移历史与 PostgreSQL 日志。
+每个临时 Python 脚本均在执行结束后自删除；未留下密码、代理凭据或临时测试容器。
 
 ## 9. 测试与验证
 
-实际执行过的关键命令：
+实际命令与结果：
 
-1. `mvn -B -Dtest=InfrastructureTest test`
-   - 结果：`BUILD FAILURE`。
-   - Tests run: 1，Failures: 0，Errors: 1，Skipped: 0。
-   - 原因：`Could not find a valid Docker environment`。
+1. `mvn -B -Dtest=InfrastructureTest test`（RED）
+   - 先后发现 Redis 回调编译歧义、Docker 缺失、Flyway `Unsupported Database: PostgreSQL 17.10`。
+2. 同一命令（GREEN，借助 SSH Docker 隧道）
+   - `Tests run: 1, Failures: 0, Errors: 0, Skipped: 0`。
+   - PostgreSQL/pgvector、测试 Redis、Kafka、Flyway V1 和八张表均通过。
+3. 虚拟机 `docker compose ... ps`
+   - PostgreSQL healthy；Kafka healthy；未创建 OpsPilot Redis 容器。
+4. 既有 Linux Redis `redis-cli ... ping`
+   - 未认证时返回 `NOAUTH Authentication required.`；认证密码未提供，故这不是通过项。
+5. `mvn -B -Dtest=OpsPilotApplicationTest test`
+   - `Tests run: 1, Failures: 0, Errors: 0, Skipped: 0`。
 
-2. 本机运行时探测
-   - 结果：未发现 `docker`、Docker Desktop 默认路径、`podman` 或 `docker-compose`。
-
-未执行：`docker compose up`、Flyway 迁移、pgvector 扩展检查、Redis `PING`、Kafka topic 操作及完整回归测试。临时 RED 测试未保留在仓库，因此目前不存在可运行的 Task 02 自动化测试。
-
-尚未验证的风险包括镜像可拉取性、容器资源、跨服务网络、数据库 schema、Kafka broker 可用性与本地环境一致性。
+尚未验证：使用真实 Redis 密码的 Spring 连接、Compose 中未启动的可观测性服务、容器资源上限下的压力表现。
 
 ## 10. 面试讲解
 
 ### 60 秒项目讲解
 
-OpsPilot 的第二阶段原计划用 Docker Compose 和 Testcontainers 建立 PostgreSQL/pgvector、Redis、Kafka 与 Flyway 的可重复本地基础设施，并通过真实协议做集成测试。测试先行时，测试在创建容器前报告找不到有效 Docker 环境；检查后确认 Docker 仅在虚拟机内，而当前范围不做虚拟机 Docker 接入。因此我没有把无验证的 Compose 或迁移文件标为完成，而是将 Task 02 记录为用户明确跳过、保留失败证据和恢复条件。后续只推进不依赖这些服务的领域单元测试；涉及 Redis、Kafka、PostgreSQL 的功能必须先恢复这个前置验证。这个决策避免用 mock 或假通过掩盖部署依赖。
+OpsPilot 在第二阶段把 PostgreSQL/pgvector、Kafka 和 Redis 依赖变成可验证的基础设施。我用 Testcontainers 加 `@ServiceConnection` 启动真实容器，测试先失败暴露了 Flyway 11 缺少 PostgreSQL 数据库模块的问题，补齐模块和 V1 迁移后，验证了 SQL、Redis PING、Kafka topic 管理和八张表。开发环境 Docker 在 CentOS 虚拟机，所以我让 Docker API 只监听 loopback，再由 SSH 隧道供测试访问；镜像下载还通过 SSH 反向隧道复用宿主机代理。用户已有原生 Redis，因此没有再部署容器，密码只从环境变量读取。目前能证明的是隔离集成测试、PostgreSQL/Kafka health 和迁移可用；真实 Redis 认证及性能仍待配置和实测。
 
-### 问题 1：为什么要同时使用 Compose 和 Testcontainers？
+### 题目与参考回答
 
-参考回答：Compose 面向开发与演示时的长期本地环境；Testcontainers 面向每次测试的隔离、可重复真实依赖验证。二者解决不同场景，不能互相完全替代。
+1. 为什么 Compose 和 Testcontainers 都要？Compose 服务开发环境，Testcontainers 服务可重复集成测试。
+2. Flyway 为什么需要数据库专用模块？Flyway 11 把数据库 dialect 支持拆分，核心库不能自动识别 PostgreSQL 17。
+3. 为什么用唯一约束而非只用 Java 去重？约束能处理多线程、多实例并发写入。
+4. 为什么 Docker API 不开放到虚拟机网卡？未加 TLS 的 Docker API 权限很高，loopback + SSH 使访问受 SSH 认证保护。
+5. 为什么 Redis 密码走环境变量？避免密钥进入 Git、镜像和日志。
 
-### 问题 2：`@ServiceConnection` 的价值是什么？
+追问：没有 Testcontainers 时如何验证？至少连接共享环境，但会丧失隔离和可重复性。Kafka 单节点能否代表生产？不能；生产需评估副本、ISR、分区与容量。
 
-参考回答：它让 Spring Boot 从容器对象获取连接信息，减少测试里硬编码地址、端口和密码，使测试容器的动态端口可安全注入应用上下文。
-
-### 问题 3：为什么不能在没有 Docker 时直接 mock 掉基础设施测试？
-
-参考回答：mock 可以测试本地调用分支，但不能证明 JDBC、Redis 协议、Kafka broker 或 Flyway SQL 能工作。把 mock 通过称为基础设施完成会扩大结论。
-
-### 问题 4：Flyway 与手工建表有什么差别？
-
-参考回答：Flyway 让 schema 变更版本化、可追踪、可按顺序重放；手工建表依赖人工操作，环境容易漂移。
-
-### 问题 5：pgvector 为什么适合这个项目的早期阶段？
-
-参考回答：知识库数据和业务数据都可先保留在 PostgreSQL，降低运维组件数；但后续需要根据数据规模评估索引和检索性能，不能预设它一定适合所有规模。
-
-### 追问 1：如何恢复这个 Task？
-
-回答思路：先让宿主机可以安全执行 `docker version`，或配置经用户授权的远程 Docker/VM 连接；随后从 `InfrastructureTest` 的 RED 开始，创建 Compose、迁移并执行真实 GREEN 验证。
-
-### 追问 2：跳过基础设施如何影响后续开发？
-
-回答思路：纯算法和领域模型仍可通过单元测试推进；任何需要持久化、缓存或消息中间件语义的任务不能宣称完成，必须恢复基础设施验证。
-
-### 简历数据边界
-
-现在可以写：基础设施验证因本机 Docker 前置条件缺失而被显式记录和隔离；了解 Compose、Testcontainers、Flyway 和 pgvector 的职责边界。不能写：已部署或测试 PostgreSQL、Redis、Kafka、pgvector，或任何吞吐量和延迟指标。
+简历可写：建立 Flyway/Testcontainers/pgvector/Kafka 本地集成环境。不能写：任何 QPS、延迟、真实 Redis 认证可靠性或 RAG 效果。
 
 ## 11. 掌握检查
 
-1. Compose 与 Testcontainers 的使用时机有什么不同？
-2. 为什么 Testcontainers 缺少 Docker daemon 时应失败，而不是静默跳过？
-3. Flyway 怎样减少 schema 漂移？
-4. 如果移除 Task 02 的真实基础设施验证，Task 5 的 Outbox 结论会缺少什么证据？
-5. 为什么 Task 3 可以继续、但 Redis/Kafka 相关功能不能声称完成？
+1. `@ServiceConnection` 如何避免硬编码容器端口？
+2. 为什么 V1 必须先执行 `CREATE EXTENSION vector`？
+3. 如果移除 `event_id` 唯一约束，Outbox 会有什么并发风险？
+4. 为什么 Docker API 应只绑定 loopback？
+5. 已有 Redis 返回 `NOAUTH` 时，下一步应如何配置应用？
 
 <details>
 <summary>参考答案</summary>
 
-1. Compose 用于开发/演示环境，Testcontainers 用于测试生命周期内的隔离集成测试。
-2. 因为没有 Docker 就无法证明真实服务协议和容器配置；静默跳过会把前置条件错误伪装成成功。
-3. 它用有序版本脚本和迁移历史记录统一重放 schema 变更。
-4. 缺少真实数据库事务、唯一约束和 Kafka 投递协作的集成证据。
-5. Task 3 是纯 Java 领域计算；后者的正确性依赖实际外部服务语义。
+1. Spring Boot 从容器类型推导连接属性。2. 向量列类型依赖扩展。3. 重复事件可能被并发写入。4. Docker API 可控制宿主机容器，公开风险很高。5. 在本机环境/IDE 设置 `OPSPILOT_REDIS_PASSWORD`，不写入仓库，再执行连接验证。
 
 </details>
 
 ## 12. 扩展练习
 
-以下练习不自动加入项目范围。
+1. 简单，20 分钟：在 IDE 设置 Redis 密码环境变量并写一个认证连接测试；验证方式是 `PING`。
+2. 中等，40 分钟：为 V2 migration 添加 Outbox 索引，验证 Flyway history 与查询计划。
+3. 中等，45 分钟：比较 Testcontainers 的随机端口与 Compose 固定端口，解释各自适用场景。
 
-### 练习 1：恢复 Docker 连通性
-
-- 难度：中等
-- 预计时间：30–60 分钟
-- 内容：在获得授权的前提下，让宿主机连接虚拟机 Docker，并执行 `docker version`。
-- 验证方式：记录客户端/服务端版本；不要把连接凭据提交仓库。
-
-### 练习 2：研究 Flyway 基线
-
-- 难度：简单
-- 预计时间：30 分钟
-- 内容：设计 `alert` 表的最小字段、唯一指纹约束与对应回滚策略。
-- 验证方式：写出 SQL 草案和其幂等性/迁移顺序说明，不自动提交。
-
-### 练习 3：比较替代方案
-
-- 难度：中等
-- 预计时间：45 分钟
-- 内容：比较 Testcontainers、共享开发数据库和 H2 在 PostgreSQL 兼容性上的差异。
-- 验证方式：列出至少三类会被 H2 或 mock 漏掉的 PostgreSQL 特性。
+以上练习不自动加入项目范围。
