@@ -53,17 +53,17 @@ opspilot-aiops/
 - Create: `src/main/resources/application.yml`
 - Test: `src/test/java/com/opspilot/OpsPilotApplicationTest.java`
 
-- [ ] **Step 1: 创建 Maven 工程描述**
+- [x] **Step 1: 创建 Maven 工程描述**
 
 `pom.xml` 锁定 `java.version=21`、Spring Boot `4.0.0` 和 Spring AI BOM `2.0.0`。加入 Web MVC、Validation、Actuator、Data JPA、Data Redis、Kafka、Flyway、PostgreSQL、Spring AI OpenAI model、pgvector store、Tika document reader、Resilience4j、Micrometer tracing bridge OTel、OTLP exporter、Testcontainers、ArchUnit 和 Spring Boot Test。AI 组件使用 `spring-ai-starter-model-openai`、`spring-ai-starter-vector-store-pgvector` 与 `spring-ai-tika-document-reader`。
 
-- [ ] **Step 2: 验证依赖能够解析**
+- [x] **Step 2: 验证依赖能够解析**
 
 Run: `mvn -B -U dependency:go-offline`
 
 Expected: `BUILD SUCCESS`。若 `4.0.0` 或 `2.0.0` 无法解析，保存完整 Maven 错误并停止；未经用户确认不得修改主版本。
 
-- [ ] **Step 3: 写启动失败测试**
+- [x] **Step 3: 写启动失败测试**
 
 ```java
 package com.opspilot;
@@ -79,13 +79,13 @@ class OpsPilotApplicationTest {
 }
 ```
 
-- [ ] **Step 4: 运行测试确认失败**
+- [x] **Step 4: 运行测试确认失败**
 
 Run: `mvn -B -Dtest=OpsPilotApplicationTest test`
 
 Expected: FAIL，原因是 `OpsPilotApplication` 尚不存在。
 
-- [ ] **Step 5: 添加最小启动类与默认配置**
+- [x] **Step 5: 添加最小启动类与默认配置**
 
 ```java
 package com.opspilot;
@@ -103,7 +103,7 @@ public class OpsPilotApplication {
 
 `application.yml` 设置应用名 `opspilot`、默认 profile `local`、虚拟线程、Actuator health/info/prometheus 暴露和 `server.shutdown=graceful`。`.gitignore` 忽略 `target/`、`.idea/`、`.env`、日志和本地上传目录。
 
-- [ ] **Step 6: 运行测试并提交**
+- [x] **Step 6: 运行测试并提交**
 
 Run: `mvn -B -Dtest=OpsPilotApplicationTest test`
 
