@@ -116,7 +116,7 @@ git commit -m "build: bootstrap OpsPilot application"
 
 ### Task 2: 本地基础设施与数据库迁移
 
-**Status:** 已完成（用户调整后的范围）。2026-07-13 已验证 Docker Engine 29.3.0，并通过仅绑定虚拟机 loopback 的 Docker API 和 SSH 隧道让 Testcontainers 连接远程 daemon；宿主机本地代理经 SSH 反向隧道成功用于镜像拉取。用户明确要求复用 Linux 原生 Redis，因此 Compose 只常驻 PostgreSQL 与 Kafka，`application-local.yml` 指向既有 `6379`，并通过 `OPSPILOT_REDIS_PASSWORD` 接收认证信息；Testcontainers Redis 已验证。2026-07-13 更正 Redis 凭据后，认证 `PING` 返回 `PONG`，并已迁移至被 Git 忽略的根目录 `.env`；受版本控制的 profile 不含密码。
+**Status:** 已完成（用户调整后的范围）。2026-07-13 已验证 Docker Engine 29.3.0，并通过仅绑定虚拟机 loopback 的 Docker API 和 SSH 隧道让 Testcontainers 连接远程 daemon；宿主机本地代理经 SSH 反向隧道成功用于镜像拉取。用户明确要求复用 Linux 原生 Redis，因此 Compose 只常驻 PostgreSQL 与 Kafka，`application-local.yml` 指向既有 `6379`，并通过 `OPSPILOT_REDIS_PASSWORD` 接收认证信息；Testcontainers Redis 已验证。2026-07-13 更正 Redis 凭据后，认证 `PING` 返回 `PONG`，并已迁移至被 Git 忽略的根目录 `.env`；受版本控制的 profile 不含密码。2026-07-16 在首次向虚拟机真实数据库执行 Flyway 前，按“全面、关联、小巧、精致、解耦”复审 V1：保留 9 张核心业务表，补齐 `knowledge_chunk`、中文表/字段注释、事件幂等字段和必要索引；该修订已由 Testcontainers 验证。
 
 **Files:**
 - Create: `compose.yaml`
@@ -137,7 +137,7 @@ Expected: FAIL，原因是数据库配置和 schema 尚未创建。
 
 - [x] **Step 3: 添加 Compose 和迁移**
 
-`compose.yaml` 定义 `postgres`、`kafka`、`alertmanager`、`prometheus`、`loki` 和 `grafana`，全部包含 healthcheck 与具名 volume；用户要求复用 Linux 原生 Redis，故不创建第二个 Redis 服务。`V1__baseline.sql` 启用 `vector` 扩展，并建立 `alert`、`alert_occurrence`、`outbox_event`、`diagnosis_task`、`diagnosis_evidence`、`diagnosis_result`、`progress_event` 和 `knowledge_document` 表；`fingerprint`、`event_id`、`alert_id` 分别具有唯一约束。
+`compose.yaml` 定义 `postgres`、`kafka`、`alertmanager`、`prometheus`、`loki` 和 `grafana`，全部包含 healthcheck 与具名 volume；用户要求复用 Linux 原生 Redis，故不创建第二个 Redis 服务。`V1__baseline.sql` 启用 `vector` 扩展，并建立 `alert`、`alert_occurrence`、`outbox_event`、`diagnosis_task`、`diagnosis_evidence`、`diagnosis_result`、`progress_event`、`knowledge_document`、`knowledge_chunk` 九张表；`fingerprint`、`event_id`、`source_event_id`、`alert_id` 分别具有唯一约束，所有表和字段均有中文注释。
 
 - [x] **Step 4: 启动并验证**
 

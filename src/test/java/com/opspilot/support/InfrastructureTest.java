@@ -70,12 +70,53 @@ class InfrastructureTest {
             where table_schema = 'public'
               and table_name in (
                 'alert', 'alert_occurrence', 'outbox_event', 'diagnosis_task',
-                'diagnosis_evidence', 'diagnosis_result', 'progress_event', 'knowledge_document'
+                'diagnosis_evidence', 'diagnosis_result', 'progress_event', 'knowledge_document',
+                'knowledge_chunk'
               )
             """,
             Integer.class
         );
 
-        assertThat(tableCount).isEqualTo(8);
+        assertThat(tableCount).isEqualTo(9);
+    }
+
+    @Test
+    void baseline_schema_documents_all_core_tables_and_columns_in_chinese() {
+        Integer undocumentedTableCount = jdbcTemplate.queryForObject(
+            """
+            select count(*)
+            from pg_class
+            where relnamespace = 'public'::regnamespace
+              and relkind = 'r'
+              and relname in (
+                'alert', 'alert_occurrence', 'outbox_event', 'diagnosis_task', 'diagnosis_evidence',
+                'diagnosis_result', 'progress_event', 'knowledge_document', 'knowledge_chunk'
+              )
+              and obj_description(oid, 'pg_class') is null
+            """,
+            Integer.class
+        );
+        Integer undocumentedColumnCount = jdbcTemplate.queryForObject(
+            """
+            select count(*)
+            from information_schema.columns
+            where table_schema = 'public'
+              and table_name in (
+                'alert', 'alert_occurrence', 'outbox_event', 'diagnosis_task', 'diagnosis_evidence',
+                'diagnosis_result', 'progress_event', 'knowledge_document', 'knowledge_chunk'
+              )
+              and col_description(
+                    format('%I.%I', table_schema, table_name)::regclass,
+                    ordinal_position
+                  ) is null
+            """,
+            Integer.class
+        );
+
+        assertThat(undocumentedTableCount).isZero();
+        assertThat(undocumentedColumnCount).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+            "select obj_description('knowledge_chunk'::regclass, 'pg_class')", String.class
+        )).isEqualTo("知识库文档分块与向量检索单元");
     }
 }
