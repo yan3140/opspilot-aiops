@@ -15,6 +15,7 @@ import com.opspilot.alert.entity.AlertEntity;
 import com.opspilot.alert.exception.AlertRateLimitedException;
 import com.opspilot.alert.repository.AlertOccurrenceRepository;
 import com.opspilot.alert.repository.AlertRepository;
+import com.opspilot.event.repository.OutboxEventRepository;
 import com.opspilot.alert.service.AlertSuppressionService;
 import com.opspilot.alert.support.AlertFingerprint;
 import java.util.Map;
@@ -37,6 +38,9 @@ class AlertIngestionServiceImplTest {
     @Mock
     private AlertOccurrenceRepository alertOccurrenceRepository;
 
+    @Mock
+    private OutboxEventRepository outboxEventRepository;
+
     @InjectMocks
     private AlertIngestionServiceImpl alertIngestionService;
 
@@ -52,6 +56,7 @@ class AlertIngestionServiceImplTest {
         assertThat(alertIngestionService.ingest(alert).alertId()).isEqualTo(42L);
 
         verify(alertRepository).save(any(AlertEntity.class));
+        verify(outboxEventRepository).save(any());
         verifyNoInteractions(alertOccurrenceRepository);
     }
 

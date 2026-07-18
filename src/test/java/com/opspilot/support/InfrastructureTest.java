@@ -2,6 +2,9 @@ package com.opspilot.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.opspilot.alert.dto.IncomingAlert;
+import com.opspilot.alert.service.AlertIngestionService;
+import com.opspilot.event.config.KafkaTopics;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -11,41 +14,27 @@ import org.apache.kafka.clients.admin.NewTopic;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+import org.springframework.context.annotation.Import;
 import org.testcontainers.kafka.KafkaContainer;
-import org.testcontainers.utility.DockerImageName;
 
 @SpringBootTest
-@Testcontainers
+@Import(TestInfrastructureConfiguration.class)
 class InfrastructureTest {
-
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("pgvector/pgvector:pg17");
-
-    @Container
-    @ServiceConnection(name = "redis")
-    static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7-alpine")
-        .withExposedPorts(6379);
-
-    @Container
-    @ServiceConnection
-    static final KafkaContainer KAFKA = new KafkaContainer(
-        DockerImageName.parse("apache/kafka:4.0.0")
-    );
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
     @Autowired
     private StringRedisTemplate redisTemplate;
+
+    @Autowired
+    private AlertIngestionService alertIngestionService;
+
+    @Autowired
+    private KafkaContainer kafkaContainer;
 
     @Test
     void connects_to_local_data_infrastructure_and_applies_baseline_schema() throws Exception {
@@ -54,12 +43,18 @@ class InfrastructureTest {
             .isEqualTo("PONG");
 
         try (var adminClient = AdminClient.create(Map.of(
-            AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers()
+            AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, kafkaContainer.getBootstrapServers()
         ))) {
             var topic = new NewTopic("infrastructure-test", 1, (short) 1);
             adminClient.createTopics(List.of(topic)).all().get(30, TimeUnit.SECONDS);
             assertThat(adminClient.listTopics().names().get(30, TimeUnit.SECONDS))
-                .contains("infrastructure-test");
+                .contains("infrastructure-test", KafkaTopics.ALERT_ACCEPTED);
+            assertThat(adminClient.describeTopics(List.of(KafkaTopics.ALERT_ACCEPTED))
+                .allTopicNames()
+                .get(30, TimeUnit.SECONDS)
+                .get(KafkaTopics.ALERT_ACCEPTED)
+                .partitions())
+                .hasSize(6);
             adminClient.deleteTopics(List.of("infrastructure-test")).all().get(30, TimeUnit.SECONDS);
         }
 
@@ -118,5 +113,17 @@ class InfrastructureTest {
         assertThat(jdbcTemplate.queryForObject(
             "select obj_description('knowledge_chunk'::regclass, 'pg_class')", String.class
         )).isEqualTo("知识库文档分块与向量检索单元");
+    }
+
+    @Test
+    void accepts_an_alert_and_writes_its_outbox_event_in_the_same_database_transaction() {
+        alertIngestionService.ingest(IncomingAlert.sample(
+            "checkout", "prod", "HighLatency", Map.of("zone", "cn-a")
+        ));
+
+        assertThat(jdbcTemplate.queryForObject("select count(*) from alert", Integer.class)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("select count(*) from outbox_event", Integer.class)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("select event_type from outbox_event", String.class))
+            .isEqualTo("alert.accepted.v1");
     }
 }

@@ -14,6 +14,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
+/** Redis Lua 告警抑制实现；脚本保证限流计数与去重计数在同一 Redis 原子单元内完成。 */
 @Service
 public class AlertSuppressionServiceImpl implements AlertSuppressionService {
 
@@ -46,6 +47,7 @@ public class AlertSuppressionServiceImpl implements AlertSuppressionService {
         this.clock = clock;
     }
 
+    /** 使用 UTC 秒作为全局限流窗口；测试可注入 Clock 固定窗口边界。 */
     @Override
     public AlertSuppressionResult suppress(AlertFingerprint fingerprint) {
         long epochSecond = Instant.now(clock).getEpochSecond();

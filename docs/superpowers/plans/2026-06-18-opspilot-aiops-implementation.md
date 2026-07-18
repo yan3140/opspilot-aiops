@@ -42,6 +42,8 @@ opspilot-aiops/
 
 边界规则：业务模块只能通过公开 application service、record DTO 或 Spring 领域事件交互；Controller 不直接调用 Repository；Agent 不接受任意 PromQL、LogQL 或 Shell 文本。
 
+分层规则：所有业务模块使用统一 MVC 目录。HTTP 模块使用 `controller`、`service`、`service/impl`、`repository`、`entity`、`dto`、`exception`、`config`、`support`；后台模块可省略 `controller`，但 `service` 只能放接口，具体实现必须位于 `service/impl`。
+
 ## 第一周：基础设施与可靠告警链路
 
 ### Task 1: 引导工程并验证指定版本
@@ -248,36 +250,46 @@ git commit -m "feat: ingest and suppress alert storms"
 
 ### Task 5: Transactional Outbox 与 Kafka 投递
 
-**Files:**
-- Create: `src/main/java/com/opspilot/event/OutboxEventEntity.java`
-- Create: `src/main/java/com/opspilot/event/OutboxEventRepository.java`
-- Create: `src/main/java/com/opspilot/event/OutboxPublisher.java`
-- Create: `src/main/java/com/opspilot/event/KafkaTopics.java`
-- Create: `src/main/java/com/opspilot/event/KafkaConfiguration.java`
-- Test: `src/test/java/com/opspilot/event/OutboxPublisherTest.java`
+**状态：已完成（2026-07-18）**
 
-- [ ] **Step 1: 写可靠投递测试**
+**Files:**
+- Create: `src/main/java/com/opspilot/event/dto/AlertAcceptedEvent.java`
+- Create: `src/main/java/com/opspilot/event/entity/OutboxEventEntity.java`
+- Create: `src/main/java/com/opspilot/event/repository/OutboxEventRepository.java`
+- Create: `src/main/java/com/opspilot/event/service/OutboxPublisherService.java`
+- Create: `src/main/java/com/opspilot/event/service/impl/OutboxPublisherServiceImpl.java`
+- Create: `src/main/java/com/opspilot/event/config/KafkaTopics.java`
+- Create: `src/main/java/com/opspilot/event/config/KafkaConfiguration.java`
+- Modify: `src/main/java/com/opspilot/alert/service/impl/AlertIngestionServiceImpl.java`
+- Test: `src/test/java/com/opspilot/event/dto/AlertAcceptedEventTest.java`
+- Test: `src/test/java/com/opspilot/event/entity/OutboxEventEntityTest.java`
+- Test: `src/test/java/com/opspilot/event/service/impl/OutboxPublisherServiceImplTest.java`
+- Test: `src/test/java/com/opspilot/support/InfrastructureTest.java`
+- Learn: `docs/learning/task-05-transactional-outbox.md`
+- Summary: `docs/learning/week-1-summary.md`
+
+- [x] **Step 1: 写可靠投递测试**
 
 测试告警和 Outbox 在同一事务提交；发布成功后 `published_at` 非空；Kafka 失败时记录仍未发布；重复调度不会再次发送已发布事件。消息 key 必须为 `service`，value 必须包含唯一 `eventId` 与 `alertId`。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
-Run: `mvn -B -Dtest=OutboxPublisherTest test`
+Run: `mvn -B -Dtest=OutboxPublisherServiceImplTest,AlertIngestionServiceImplTest test`
 
-Expected: FAIL，发布器不存在。
+Actual: FAIL，Outbox entity/repository/publisher 类型尚不存在，编译失败；失败原因与预期一致。
 
-- [ ] **Step 3: 实现发布器**
+- [x] **Step 3: 实现发布器**
 
-在已有 `AlertIngestionService` 的首次接受分支中，同一数据库事务内写入告警与 Outbox；`OutboxPublisher` 每 500ms 用 `FOR UPDATE SKIP LOCKED` 领取最多 100 条未发布事件，调用 `KafkaTemplate.send(...).get(3, SECONDS)`，成功后写入 `published_at`；topic 为 `alert.accepted.v1`，默认 6 分区、复制因子在本地为 1。
+在已有 `AlertIngestionService` 的首次接受分支中，同一数据库事务内写入告警与 Outbox；`OutboxPublisherServiceImpl` 每 500ms 用 `FOR UPDATE SKIP LOCKED` 领取最多 100 条未发布事件，调用 `KafkaTemplate.send(...).get(3, SECONDS)`，成功后写入 `published_at`；topic 为 `alert.accepted.v1`，默认 6 分区、复制因子在本地为 1。事件以 `service` 为 key，并携带唯一 `eventId` 和 `alertId`。
 
-- [ ] **Step 4: 运行测试并提交**
+- [x] **Step 4: 运行测试并提交**
 
-Run: `mvn -B -Dtest=OutboxPublisherTest test`
+Run: `mvn -B test`（通过 SSH 临时隧道连接虚拟机 Docker，Testcontainers 使用隔离 PostgreSQL/Redis/Kafka）
 
-Expected: PASS。
+Actual: PASS，`Tests run: 21, Failures: 0, Errors: 0, Skipped: 0`，总耗时 31.756 秒。集成断言包含真实 alert/outbox 同库提交和 `alert.accepted.v1` 主题 6 分区。
 
 ```powershell
-git add src/main/java/com/opspilot/event src/test/java/com/opspilot/event
+git add AGENTS.md docs src/main/java/com/opspilot/alert src/main/java/com/opspilot/event src/test/java
 git commit -m "feat: publish alerts through transactional outbox"
 ```
 
@@ -286,14 +298,15 @@ git commit -m "feat: publish alerts through transactional outbox"
 ### Task 6: 幂等诊断消费与状态机
 
 **Files:**
-- Create: `src/main/java/com/opspilot/diagnosis/domain/DiagnosisStatus.java`
-- Create: `src/main/java/com/opspilot/diagnosis/domain/DiagnosisTaskEntity.java`
-- Create: `src/main/java/com/opspilot/diagnosis/domain/DiagnosisStateMachine.java`
-- Create: `src/main/java/com/opspilot/diagnosis/infra/DiagnosisTaskRepository.java`
-- Create: `src/main/java/com/opspilot/diagnosis/application/AlertAcceptedConsumer.java`
-- Create: `src/main/java/com/opspilot/event/KafkaErrorConfiguration.java`
-- Test: `src/test/java/com/opspilot/diagnosis/domain/DiagnosisStateMachineTest.java`
-- Test: `src/test/java/com/opspilot/diagnosis/application/AlertAcceptedConsumerTest.java`
+- Create: `src/main/java/com/opspilot/diagnosis/dto/DiagnosisStatus.java`
+- Create: `src/main/java/com/opspilot/diagnosis/entity/DiagnosisTaskEntity.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/DiagnosisStateMachine.java`
+- Create: `src/main/java/com/opspilot/diagnosis/repository/DiagnosisTaskRepository.java`
+- Create: `src/main/java/com/opspilot/diagnosis/service/AlertAcceptedConsumerService.java`
+- Create: `src/main/java/com/opspilot/diagnosis/service/impl/AlertAcceptedConsumerServiceImpl.java`
+- Create: `src/main/java/com/opspilot/event/config/KafkaErrorConfiguration.java`
+- Test: `src/test/java/com/opspilot/diagnosis/support/DiagnosisStateMachineTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/service/impl/AlertAcceptedConsumerTest.java`
 
 - [ ] **Step 1: 写状态与重复消费测试**
 
@@ -323,12 +336,14 @@ git commit -m "feat: add idempotent diagnosis state machine"
 ### Task 7: Prometheus 与 Loki 受控只读客户端
 
 **Files:**
-- Create: `src/main/java/com/opspilot/evidence/EvidenceQuery.java`
-- Create: `src/main/java/com/opspilot/evidence/EvidenceItem.java`
-- Create: `src/main/java/com/opspilot/evidence/PrometheusEvidenceClient.java`
-- Create: `src/main/java/com/opspilot/evidence/LokiEvidenceClient.java`
-- Create: `src/main/java/com/opspilot/evidence/QueryTemplateRegistry.java`
-- Test: `src/test/java/com/opspilot/evidence/EvidenceClientTest.java`
+- Create: `src/main/java/com/opspilot/evidence/dto/EvidenceQuery.java`
+- Create: `src/main/java/com/opspilot/evidence/dto/EvidenceItem.java`
+- Create: `src/main/java/com/opspilot/evidence/service/PrometheusEvidenceClient.java`
+- Create: `src/main/java/com/opspilot/evidence/service/impl/PrometheusEvidenceClientImpl.java`
+- Create: `src/main/java/com/opspilot/evidence/service/LokiEvidenceClient.java`
+- Create: `src/main/java/com/opspilot/evidence/service/impl/LokiEvidenceClientImpl.java`
+- Create: `src/main/java/com/opspilot/evidence/support/QueryTemplateRegistry.java`
+- Test: `src/test/java/com/opspilot/evidence/service/impl/EvidenceClientTest.java`
 
 - [ ] **Step 1: 写 WireMock 契约测试**
 
@@ -358,14 +373,16 @@ git commit -m "feat: collect guarded operational evidence"
 ### Task 8: 文档导入、切块与向量检索
 
 **Files:**
-- Create: `src/main/java/com/opspilot/knowledge/KnowledgeDocumentService.java`
-- Create: `src/main/java/com/opspilot/knowledge/DocumentParser.java`
-- Create: `src/main/java/com/opspilot/knowledge/KnowledgeChunker.java`
-- Create: `src/main/java/com/opspilot/knowledge/KnowledgeRetriever.java`
-- Create: `src/main/java/com/opspilot/knowledge/KnowledgeCitation.java`
-- Create: `src/main/java/com/opspilot/knowledge/KnowledgeController.java`
-- Test: `src/test/java/com/opspilot/knowledge/KnowledgeChunkerTest.java`
-- Test: `src/test/java/com/opspilot/knowledge/KnowledgeRetrieverTest.java`
+- Create: `src/main/java/com/opspilot/knowledge/service/KnowledgeDocumentService.java`
+- Create: `src/main/java/com/opspilot/knowledge/service/impl/KnowledgeDocumentServiceImpl.java`
+- Create: `src/main/java/com/opspilot/knowledge/support/DocumentParser.java`
+- Create: `src/main/java/com/opspilot/knowledge/support/KnowledgeChunker.java`
+- Create: `src/main/java/com/opspilot/knowledge/service/KnowledgeRetriever.java`
+- Create: `src/main/java/com/opspilot/knowledge/service/impl/KnowledgeRetrieverImpl.java`
+- Create: `src/main/java/com/opspilot/knowledge/dto/KnowledgeCitation.java`
+- Create: `src/main/java/com/opspilot/knowledge/controller/KnowledgeController.java`
+- Test: `src/test/java/com/opspilot/knowledge/support/KnowledgeChunkerTest.java`
+- Test: `src/test/java/com/opspilot/knowledge/service/impl/KnowledgeRetrieverTest.java`
 
 - [ ] **Step 1: 写切块与引用测试**
 
@@ -397,14 +414,16 @@ git commit -m "feat: ingest and retrieve operational knowledge"
 ### Task 9: 证据优先的 AI 诊断编排
 
 **Files:**
-- Create: `src/main/java/com/opspilot/agent/DiagnosisPromptFactory.java`
-- Create: `src/main/java/com/opspilot/agent/ModelConcurrencyGuard.java`
-- Create: `src/main/java/com/opspilot/agent/AiDiagnosisClient.java`
-- Create: `src/main/java/com/opspilot/agent/DiagnosisReport.java`
-- Create: `src/main/java/com/opspilot/diagnosis/application/DiagnosisOrchestrator.java`
+- Create: `src/main/java/com/opspilot/agent/support/DiagnosisPromptFactory.java`
+- Create: `src/main/java/com/opspilot/agent/support/ModelConcurrencyGuard.java`
+- Create: `src/main/java/com/opspilot/agent/service/AiDiagnosisClient.java`
+- Create: `src/main/java/com/opspilot/agent/service/impl/AiDiagnosisClientImpl.java`
+- Create: `src/main/java/com/opspilot/agent/dto/DiagnosisReport.java`
+- Create: `src/main/java/com/opspilot/diagnosis/service/DiagnosisOrchestrator.java`
+- Create: `src/main/java/com/opspilot/diagnosis/service/impl/DiagnosisOrchestratorImpl.java`
 - Create: `src/main/resources/prompts/diagnosis-system.st`
-- Test: `src/test/java/com/opspilot/agent/AiDiagnosisClientTest.java`
-- Test: `src/test/java/com/opspilot/diagnosis/application/DiagnosisOrchestratorTest.java`
+- Test: `src/test/java/com/opspilot/agent/service/impl/AiDiagnosisClientTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/service/impl/DiagnosisOrchestratorTest.java`
 
 - [ ] **Step 1: 写结构化输出与降级测试**
 
@@ -427,23 +446,24 @@ Run: `mvn -B -Dtest=AiDiagnosisClientTest,DiagnosisOrchestratorTest test`
 Expected: PASS。
 
 ```powershell
-git add src/main/java/com/opspilot/agent src/main/java/com/opspilot/diagnosis/application src/main/resources/prompts src/test
+git add src/main/java/com/opspilot/agent src/main/java/com/opspilot/diagnosis/service src/main/resources/prompts src/test
 git commit -m "feat: orchestrate evidence-grounded AI diagnosis"
 ```
 
 ### Task 10: 进度事件、SSE 断线续传与查询 API
 
 **Files:**
-- Create: `src/main/java/com/opspilot/progress/ProgressEventService.java`
-- Create: `src/main/java/com/opspilot/progress/ProgressEventRepository.java`
-- Create: `src/main/java/com/opspilot/progress/DiagnosisProgressController.java`
-- Create: `src/main/java/com/opspilot/diagnosis/api/DiagnosisQueryController.java`
-- Create: `src/main/java/com/opspilot/diagnosis/api/DiagnosisDetailResponse.java`
-- Create: `src/main/java/com/opspilot/diagnosis/api/DiagnosisFeedbackController.java`
-- Create: `src/main/java/com/opspilot/diagnosis/domain/DiagnosisFeedbackEntity.java`
+- Create: `src/main/java/com/opspilot/progress/service/ProgressEventService.java`
+- Create: `src/main/java/com/opspilot/progress/service/impl/ProgressEventServiceImpl.java`
+- Create: `src/main/java/com/opspilot/progress/repository/ProgressEventRepository.java`
+- Create: `src/main/java/com/opspilot/progress/controller/DiagnosisProgressController.java`
+- Create: `src/main/java/com/opspilot/diagnosis/controller/DiagnosisQueryController.java`
+- Create: `src/main/java/com/opspilot/diagnosis/dto/DiagnosisDetailResponse.java`
+- Create: `src/main/java/com/opspilot/diagnosis/controller/DiagnosisFeedbackController.java`
+- Create: `src/main/java/com/opspilot/diagnosis/entity/DiagnosisFeedbackEntity.java`
 - Create: `src/main/resources/db/migration/V2__diagnosis_feedback.sql`
-- Test: `src/test/java/com/opspilot/progress/DiagnosisProgressControllerTest.java`
-- Test: `src/test/java/com/opspilot/diagnosis/api/DiagnosisFeedbackControllerTest.java`
+- Test: `src/test/java/com/opspilot/progress/controller/DiagnosisProgressControllerTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/controller/DiagnosisFeedbackControllerTest.java`
 
 - [ ] **Step 1: 写 SSE 行为测试**
 
@@ -466,19 +486,19 @@ Run: `mvn -B -Dtest=DiagnosisProgressControllerTest,DiagnosisFeedbackControllerT
 Expected: PASS。
 
 ```powershell
-git add src/main/java/com/opspilot/progress src/main/java/com/opspilot/diagnosis/api src/main/java/com/opspilot/diagnosis/domain/DiagnosisFeedbackEntity.java src/main/resources/db/migration/V2__diagnosis_feedback.sql src/test/java/com/opspilot/progress src/test/java/com/opspilot/diagnosis/api/DiagnosisFeedbackControllerTest.java
+git add src/main/java/com/opspilot/progress src/main/java/com/opspilot/diagnosis/controller src/main/java/com/opspilot/diagnosis/dto src/main/java/com/opspilot/diagnosis/entity/DiagnosisFeedbackEntity.java src/main/resources/db/migration/V2__diagnosis_feedback.sql src/test/java/com/opspilot/progress src/test/java/com/opspilot/diagnosis/controller/DiagnosisFeedbackControllerTest.java
 git commit -m "feat: stream resumable diagnosis progress"
 ```
 
 ### Task 11: 简洁诊断工作台
 
 **Files:**
-- Create: `src/main/java/com/opspilot/workbench/WorkbenchController.java`
+- Create: `src/main/java/com/opspilot/workbench/controller/WorkbenchController.java`
 - Create: `src/main/resources/templates/index.html`
 - Create: `src/main/resources/templates/diagnosis.html`
 - Create: `src/main/resources/static/app.css`
 - Create: `src/main/resources/static/diagnosis.js`
-- Test: `src/test/java/com/opspilot/workbench/WorkbenchControllerTest.java`
+- Test: `src/test/java/com/opspilot/workbench/controller/WorkbenchControllerTest.java`
 
 - [ ] **Step 1: 写页面烟雾测试**
 
@@ -510,9 +530,11 @@ git commit -m "feat: add live diagnosis workbench"
 **Files:**
 - Create: `demo/pom.xml`
 - Create: `demo/src/main/java/com/opspilot/demo/DemoApplication.java`
-- Create: `demo/src/main/java/com/opspilot/demo/CheckoutController.java`
-- Create: `demo/src/main/java/com/opspilot/demo/FaultController.java`
-- Create: `demo/src/test/java/com/opspilot/demo/FaultScenarioTest.java`
+- Create: `demo/src/main/java/com/opspilot/demo/controller/CheckoutController.java`
+- Create: `demo/src/main/java/com/opspilot/demo/controller/FaultController.java`
+- Create: `demo/src/main/java/com/opspilot/demo/service/FaultScenarioService.java`
+- Create: `demo/src/main/java/com/opspilot/demo/service/impl/FaultScenarioServiceImpl.java`
+- Test: `demo/src/test/java/com/opspilot/demo/controller/FaultScenarioTest.java`
 - Create: `observability/prometheus/prometheus.yml`
 - Create: `observability/prometheus/alerts.yml`
 - Create: `observability/alertmanager/alertmanager.yml`
@@ -548,13 +570,13 @@ git commit -m "feat: add reproducible latency incident demo"
 ### Task 13: 指标、追踪、Grafana 与故障测试
 
 **Files:**
-- Create: `src/main/java/com/opspilot/observability/OpsPilotMetrics.java`
+- Create: `src/main/java/com/opspilot/observability/support/OpsPilotMetrics.java`
 - Create: `observability/grafana/provisioning/datasources/datasources.yml`
 - Create: `observability/grafana/provisioning/dashboards/dashboards.yml`
 - Create: `observability/grafana/dashboards/opspilot.json`
 - Create: `observability/loki/loki.yml`
-- Test: `src/test/java/com/opspilot/observability/OpsPilotMetricsTest.java`
-- Test: `src/test/java/com/opspilot/resilience/DependencyFailureTest.java`
+- Test: `src/test/java/com/opspilot/observability/support/OpsPilotMetricsTest.java`
+- Test: `src/test/java/com/opspilot/observability/support/DependencyFailureTest.java`
 
 - [ ] **Step 1: 写指标与故障测试**
 
