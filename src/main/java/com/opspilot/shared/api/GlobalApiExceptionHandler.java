@@ -1,0 +1,49 @@
+package com.opspilot.shared.api;
+
+import com.opspilot.alert.application.AlertRateLimitedException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.stream.Collectors;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+@RestControllerAdvice
+public class GlobalApiExceptionHandler {
+
+    @ExceptionHandler(AlertRateLimitedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleRateLimit(AlertRateLimitedException exception) {
+        return failure(ApiErrorCode.ALERT_RATE_LIMITED, null);
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiResponse<Map<String, String>>> handleValidation(
+        MethodArgumentNotValidException exception
+    ) {
+        Map<String, String> errors = exception.getBindingResult().getFieldErrors().stream()
+            .collect(Collectors.toMap(
+                FieldError::getField,
+                FieldError::getDefaultMessage,
+                (first, ignored) -> first,
+                LinkedHashMap::new
+            ));
+        return failure(ApiErrorCode.INVALID_REQUEST, errors);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnreadableBody(HttpMessageNotReadableException exception) {
+        return failure(ApiErrorCode.INVALID_REQUEST, null);
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception exception) {
+        return failure(ApiErrorCode.INTERNAL_ERROR, null);
+    }
+
+    private <T> ResponseEntity<ApiResponse<T>> failure(ApiErrorCode errorCode, T data) {
+        return ResponseEntity.status(errorCode.status()).body(ApiResponse.failure(errorCode, data));
+    }
+}

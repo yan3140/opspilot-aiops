@@ -205,14 +205,16 @@ git commit -m "feat: model alerts and stable fingerprints"
 
 ### Task 4: Webhook、Redis 去重与限流
 
-**Status**: 已完成（2026-07-18）。Outbox 原子写入已按依赖关系调整至 Task 5。
+**Status**: 已完成（2026-07-18）。Outbox 原子写入已按依赖关系调整至 Task 5。收尾修正已为普通 JSON API 增加统一 `code`、`message`、`data` 响应与全局异常映射；SSE 和 Actuator 等协议型端点不适用该包装。
 
 **Files:**
 - Create: `src/main/java/com/opspilot/alert/api/AlertWebhookController.java`
-- Create: `src/main/java/com/opspilot/alert/api/AlertmanagerPayload.java`
+- Create: `src/main/java/com/opspilot/alert/api/AlertManagerPayload.java`
 - Create: `src/main/java/com/opspilot/alert/application/AlertIngestionService.java`
 - Create: `src/main/java/com/opspilot/alert/application/AlertSuppressionPort.java`
 - Create: `src/main/java/com/opspilot/alert/infra/RedisAlertSuppressionAdapter.java`
+- Create: `src/main/java/com/opspilot/shared/api/ApiResponse.java`
+- Create: `src/main/java/com/opspilot/shared/api/GlobalApiExceptionHandler.java`
 - Create: `src/main/resources/redis/accept-alert.lua`
 - Test: `src/test/java/com/opspilot/alert/api/AlertWebhookControllerTest.java`
 - Test: `src/test/java/com/opspilot/alert/infra/RedisAlertSuppressionAdapterTest.java`

@@ -38,10 +38,12 @@ class AlertWebhookControllerTest {
                       "environment": "prod",
                       "rule": "HighLatency",
                       "labels": {"zone": "cn-a"}
-                    }
+            }
                     """))
             .andExpect(status().isAccepted())
-            .andExpect(jsonPath("$.alertId").value(42));
+            .andExpect(jsonPath("$.code").value("SUCCESS"))
+            .andExpect(jsonPath("$.message").value("告警已接收"))
+            .andExpect(jsonPath("$.data.alertId").value(42));
     }
 
     @Test
@@ -55,7 +57,10 @@ class AlertWebhookControllerTest {
                       "labels": {"zone": "cn-a"}
                     }
                     """))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+            .andExpect(jsonPath("$.message").value("请求参数不合法"))
+            .andExpect(jsonPath("$.data.service").value("服务名不能为空"));
 
         verifyNoInteractions(alertIngestionService);
     }
@@ -74,6 +79,27 @@ class AlertWebhookControllerTest {
                       "labels": {"zone": "cn-a"}
                     }
                     """))
-            .andExpect(status().isTooManyRequests());
+            .andExpect(status().isTooManyRequests())
+            .andExpect(jsonPath("$.code").value("ALERT_RATE_LIMITED"))
+            .andExpect(jsonPath("$.message").value("告警接入速率超过限制"));
+    }
+
+    @Test
+    void returns_a_safe_internal_error_for_an_unexpected_exception() throws Exception {
+        given(alertIngestionService.ingest(any())).willThrow(new IllegalStateException("database details"));
+
+        mockMvc.perform(post("/api/v1/alerts/webhook")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                      "service": "checkout",
+                      "environment": "prod",
+                      "rule": "HighLatency",
+                      "labels": {"zone": "cn-a"}
+                    }
+                    """))
+            .andExpect(status().isInternalServerError())
+            .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
+            .andExpect(jsonPath("$.message").value("系统内部错误"));
     }
 }

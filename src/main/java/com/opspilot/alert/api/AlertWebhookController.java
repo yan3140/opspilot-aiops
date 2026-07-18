@@ -2,6 +2,7 @@ package com.opspilot.alert.api;
 
 import com.opspilot.alert.application.AlertIngestionResult;
 import com.opspilot.alert.application.AlertIngestionService;
+import com.opspilot.shared.api.ApiResponse;
 import jakarta.validation.Valid;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -22,8 +23,9 @@ public class AlertWebhookController {
     }
 
     @PostMapping("/webhook")
-    public ResponseEntity<Map<String, Long>> receive(@Valid @RequestBody AlertmanagerPayload payload) {
+    public ResponseEntity<ApiResponse<Map<String, Long>>> receive(@Valid @RequestBody AlertManagerPayload payload) {
         AlertIngestionResult result = alertIngestionService.ingest(payload.toIncomingAlert());
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of("alertId", result.alertId()));
+        return ResponseEntity.status(HttpStatus.ACCEPTED)
+            .body(ApiResponse.success("告警已接收", Map.of("alertId", result.alertId())));
     }
 }
