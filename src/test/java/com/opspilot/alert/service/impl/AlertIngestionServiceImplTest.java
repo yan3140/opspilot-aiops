@@ -1,4 +1,4 @@
-package com.opspilot.alert.service;
+package com.opspilot.alert.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -15,6 +15,7 @@ import com.opspilot.alert.entity.AlertEntity;
 import com.opspilot.alert.exception.AlertRateLimitedException;
 import com.opspilot.alert.repository.AlertOccurrenceRepository;
 import com.opspilot.alert.repository.AlertRepository;
+import com.opspilot.alert.service.AlertSuppressionService;
 import com.opspilot.alert.support.AlertFingerprint;
 import java.util.Map;
 import java.util.Optional;
@@ -25,7 +26,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
-class AlertIngestionServiceTest {
+class AlertIngestionServiceImplTest {
 
     @Mock
     private AlertSuppressionService alertSuppressionService;
@@ -37,7 +38,7 @@ class AlertIngestionServiceTest {
     private AlertOccurrenceRepository alertOccurrenceRepository;
 
     @InjectMocks
-    private AlertIngestionService alertIngestionService;
+    private AlertIngestionServiceImpl alertIngestionService;
 
     @Test
     void saves_a_new_alert_when_redis_accepts_the_fingerprint() {

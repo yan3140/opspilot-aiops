@@ -7,11 +7,11 @@
 ## 2. 完成内容
 
 - `AlertWebhookController` 与 `AlertManagerPayload`：`POST /api/v1/alerts/webhook`，校验必填字段。
-- `AlertSuppressionService` 与 `accept-alert.lua`：一个 Lua 脚本完成秒级计数、指纹计数和 TTL。
-- `AlertIngestionService`：首次保存 `AlertEntity`，重复更新聚合并保存 `AlertOccurrenceEntity`，限流不访问数据库。
+- `AlertSuppressionService` / `AlertSuppressionServiceImpl` 与 `accept-alert.lua`：接口声明抑制能力，实现类执行 Lua 脚本完成秒级计数、指纹计数和 TTL。
+- `AlertIngestionService` / `AlertIngestionServiceImpl`：接口声明接入能力，实现类首次保存 `AlertEntity`，重复更新聚合并保存 `AlertOccurrenceEntity`，限流不访问数据库。
 - 新增 occurrence repository、Spring Boot 4 MVC 测试 starter，以及 `shared/api` 中的 `ApiResponse`、错误码和全局异常映射。
 
-当前告警模块采用传统 Spring MVC 目录：`controller` 接收 HTTP，`service` 编排接入与 Redis 抑制，`repository` 读写数据库，`entity` 映射表，`dto` 承载请求和服务返回值，`exception` 放业务异常，`support` 放稳定指纹等无状态辅助类型。
+当前告警模块采用传统 Spring MVC 目录：`controller` 接收 HTTP，`service` 只声明业务接口，`service/impl` 放接入和 Redis 抑制的具体实现，`repository` 读写数据库，`entity` 映射表，`dto` 承载请求和服务返回值，`exception` 放业务异常，`support` 放稳定指纹等无状态辅助类型。
 
 本阶段未创建 Outbox、Kafka topic、消费者、重试或死信；这些是 Task 5/6 的职责。
 
@@ -40,21 +40,21 @@ Redis 调用是网络边界；数据库事务只覆盖 ACCEPTED/DUPLICATE 的 JP
 
 `AlertFingerprint` 是业务聚合键；`pod` 等易变标签不会把同一故障拆成新 Redis 键。Lua 的价值是把“读计数、加一、设置过期、判断”放在 Redis 单线程脚本内，避免多个请求竞争。
 
-白名单稳定标签解决“同一故障”；全局秒级键解决“总体流量”；两个键不能互相替代。为降低学习项目的抽象层级，`AlertSuppressionService` 直接封装 Redis Lua 调用，`AlertIngestionService` 只读取它返回的 `AlertDecision`、count、TTL。
+白名单稳定标签解决“同一故障”；全局秒级键解决“总体流量”；两个键不能互相替代。`AlertSuppressionService` 只声明抑制能力，`AlertSuppressionServiceImpl` 封装 Redis Lua 调用；`AlertIngestionServiceImpl` 只读取它返回的 `AlertDecision`、count、TTL。
 
 `AlertEntity.recordDuplicate()` 更新聚合次数/最后出现时间，`AlertOccurrenceEntity` 保留每次审计快照。前者利于工作台查询，后者利于回溯；不把每次告警都误当成独立诊断。
 
 `ApiResponse<T>` 是普通 JSON API 的外层契约：成功固定为 `SUCCESS`，失败由 `ApiErrorCode` 同时定义机器可读 code、中文 message 和 HTTP 状态。`GlobalApiExceptionHandler` 只处理 Controller 抛出的异常；它不通过 `ResponseBodyAdvice` 强行包装所有响应，因此未来的 SSE 和 Actuator 协议不会被破坏。
 
-秒级限流依赖时间边界。`AlertSuppressionService` 在生产构造器中使用 `Clock.systemUTC()`，测试构造器可接收固定 `Clock`；这使“同一秒内第三个请求被限流”的测试不会因机器恰好跨秒而偶发失败。
+秒级限流依赖时间边界。`AlertSuppressionServiceImpl` 在生产构造器中使用 `Clock.systemUTC()`，测试构造器可接收固定 `Clock`；这使“同一秒内第三个请求被限流”的测试不会因机器恰好跨秒而偶发失败。
 
 ## 5. 关键代码讲解
 
-[`accept-alert.lua`](../../src/main/resources/redis/accept-alert.lua) 先处理全局键，超限即返回；只有未超限才递增指纹键，因此被拒绝请求不会污染重复计数。[`AlertIngestionService`](../../src/main/java/com/opspilot/alert/service/AlertIngestionService.java) 用 `switch` 将三个决策显式分开，`RATE_LIMITED` 分支在任何 repository 调用前退出。
+[`accept-alert.lua`](../../src/main/resources/redis/accept-alert.lua) 先处理全局键，超限即返回；只有未超限才递增指纹键，因此被拒绝请求不会污染重复计数。[`AlertIngestionServiceImpl`](../../src/main/java/com/opspilot/alert/service/impl/AlertIngestionServiceImpl.java) 用 `switch` 将三个决策显式分开，`RATE_LIMITED` 分支在任何 repository 调用前退出。
 
 [`ApiResponse`](../../src/main/java/com/opspilot/shared/api/ApiResponse.java) 把成功与失败的字段顺序固定为 `code`、`message`、`data`。[`GlobalApiExceptionHandler`](../../src/main/java/com/opspilot/shared/api/GlobalApiExceptionHandler.java) 将 Bean Validation 的字段错误放入 `data`，将限流和未知异常映射为安全的业务码；未知异常不会把数据库、Redis 或堆栈细节返回给调用者。
 
-`AlertWebhookControllerTest` 验证 HTTP 契约；`AlertIngestionServiceTest` 验证数据库访问边界；`AlertSuppressionServiceTest` 使用真实 Redis 容器验证脚本行为。三类测试分别保护接口、应用规则和基础设施协议。
+`AlertWebhookControllerTest` 验证 HTTP 契约；`AlertIngestionServiceImplTest` 验证数据库访问边界；`AlertSuppressionServiceImplTest` 使用真实 Redis 容器验证脚本行为。三类测试分别保护接口、应用规则和基础设施协议。
 
 ## 6. 设计取舍
 
@@ -79,12 +79,12 @@ Lua 保证单 Redis 实例内原子性，TTL 防止键无限增长。Redis 不�
 ## 9. 测试与验证
 
 - RED：`AlertWebhookControllerTest`，Controller/Service 类型不存在；随后通过。
-- RED：`AlertSuppressionServiceTest` 对应的 Lua 抑制服务与决策类型不存在；随后 2/0/0/0。
-- RED：`AlertIngestionServiceTest`，occurrence repository、聚合更新、限流异常不存在；随后 3/0/0/0。
-- 最初最终命令：`mvn -B -Dtest=AlertWebhookControllerTest,AlertIngestionServiceTest,AlertSuppressionServiceTest,InfrastructureTest test`（临时 SSH Docker 隧道与 Dragonwell 21）。重构后以同名 MVC 测试再次回归。
+- RED：`AlertSuppressionServiceImplTest` 对应的 Lua 抑制实现与决策类型不存在；随后 2/0/0/0。
+- RED：`AlertIngestionServiceImplTest`，occurrence repository、聚合更新、限流异常不存在；随后 3/0/0/0。
+- 最初最终命令：`mvn -B -Dtest=AlertWebhookControllerTest,AlertIngestionServiceImplTest,AlertSuppressionServiceImplTest,InfrastructureTest test`（临时 SSH Docker 隧道与 Dragonwell 21）。重构后以 MVC 接口/实现结构再次回归。
 - 响应收尾 RED：`mvn -B -Dtest=AlertWebhookControllerTest test`，结果 3 个断言失败，证明旧契约不统一；实现后同命令结果 4/0/0/0（Dragonwell 21）。
-- 响应收尾回归：`mvn -B -Dtest=AlertWebhookControllerTest,AlertIngestionServiceTest test`，结果 7/0/0/0（Dragonwell 21）。
-- MVC 重构：先运行 7/0/0/0 基线，再只移动包、收敛 `Port/Adapter` 为 `AlertSuppressionService`；完整命令 `mvn -B -Dtest=AlertWebhookControllerTest,AlertIngestionServiceTest,AlertSuppressionServiceTest,InfrastructureTest test` 在临时 SSH Docker 隧道与 Dragonwell 21 环境下结果为 11/0/0/0。
+- 响应收尾回归：`mvn -B -Dtest=AlertWebhookControllerTest,AlertIngestionServiceImplTest test`，结果 7/0/0/0（Dragonwell 21）。
+- MVC 重构：先运行 7/0/0/0 基线，再只移动包、收敛 `Port/Adapter` 为 `AlertSuppressionService`；完整命令 `mvn -B -Dtest=AlertWebhookControllerTest,AlertIngestionServiceImplTest,AlertSuppressionServiceImplTest,InfrastructureTest test` 在临时 SSH Docker 隧道与 Dragonwell 21 环境下结果为 11/0/0/0。
 
 未验证：真实 Alertmanager 完整 payload 格式、Redis 故障降级、并发压测和远程开发库的 Flyway 执行。
 

@@ -1,4 +1,4 @@
-package com.opspilot.alert.service;
+package com.opspilot.alert.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -19,14 +19,14 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 @Testcontainers
-class AlertSuppressionServiceTest {
+class AlertSuppressionServiceImplTest {
 
     @Container
     static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7-alpine")
         .withExposedPorts(6379);
 
     private LettuceConnectionFactory connectionFactory;
-    private AlertSuppressionService alertSuppressionService;
+    private AlertSuppressionServiceImpl alertSuppressionService;
 
     @BeforeEach
     void setUp() {
@@ -35,7 +35,7 @@ class AlertSuppressionServiceTest {
         connectionFactory.start();
         StringRedisTemplate redisTemplate = new StringRedisTemplate(connectionFactory);
         redisTemplate.afterPropertiesSet();
-        alertSuppressionService = new AlertSuppressionService(
+        alertSuppressionService = new AlertSuppressionServiceImpl(
             redisTemplate,
             2,
             Duration.ofMinutes(5),

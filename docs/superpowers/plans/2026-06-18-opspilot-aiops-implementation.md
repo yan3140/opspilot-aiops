@@ -212,12 +212,14 @@ git commit -m "feat: model alerts and stable fingerprints"
 - Create: `src/main/java/com/opspilot/alert/dto/AlertManagerPayload.java`
 - Create: `src/main/java/com/opspilot/alert/service/AlertIngestionService.java`
 - Create: `src/main/java/com/opspilot/alert/service/AlertSuppressionService.java`
+- Create: `src/main/java/com/opspilot/alert/service/impl/AlertIngestionServiceImpl.java`
+- Create: `src/main/java/com/opspilot/alert/service/impl/AlertSuppressionServiceImpl.java`
 - Create: `src/main/java/com/opspilot/alert/exception/AlertRateLimitedException.java`
 - Create: `src/main/java/com/opspilot/shared/api/ApiResponse.java`
 - Create: `src/main/java/com/opspilot/shared/api/GlobalApiExceptionHandler.java`
 - Create: `src/main/resources/redis/accept-alert.lua`
 - Test: `src/test/java/com/opspilot/alert/controller/AlertWebhookControllerTest.java`
-- Test: `src/test/java/com/opspilot/alert/service/AlertSuppressionServiceTest.java`
+- Test: `src/test/java/com/opspilot/alert/service/impl/AlertSuppressionServiceImplTest.java`
 
 - [x] **Step 1: 写 API 与 Redis 原子行为测试**
 
@@ -225,7 +227,7 @@ MockMvc 测试 `POST /api/v1/alerts/webhook`：合法 payload 返回 `202` 和 `
 
 - [x] **Step 2: 运行测试确认失败**
 
-Run: `mvn -B -Dtest=AlertWebhookControllerTest,AlertSuppressionServiceTest test`
+Run: `mvn -B -Dtest=AlertWebhookControllerTest,AlertSuppressionServiceImplTest test`
 
 Expected: FAIL，Controller 与 Adapter 不存在。
 
@@ -235,7 +237,7 @@ Lua 脚本在一个执行单元内完成全局秒级计数、指纹窗口计数�
 
 - [x] **Step 4: 运行测试并提交**
 
-Run: `mvn -B -Dtest=AlertWebhookControllerTest,AlertIngestionServiceTest,AlertSuppressionServiceTest,InfrastructureTest test`
+Run: `mvn -B -Dtest=AlertWebhookControllerTest,AlertIngestionServiceImplTest,AlertSuppressionServiceImplTest,InfrastructureTest test`
 
 Expected: PASS。
 
