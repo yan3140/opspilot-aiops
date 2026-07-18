@@ -2,8 +2,11 @@ package com.opspilot.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.opspilot.alert.dto.AlertDecision;
 import com.opspilot.alert.dto.IncomingAlert;
 import com.opspilot.alert.service.AlertIngestionService;
+import com.opspilot.alert.service.AlertSuppressionService;
+import com.opspilot.alert.support.AlertFingerprint;
 import com.opspilot.event.config.KafkaTopics;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +35,9 @@ class InfrastructureTest {
 
     @Autowired
     private AlertIngestionService alertIngestionService;
+
+    @Autowired
+    private AlertSuppressionService alertSuppressionService;
 
     @Autowired
     private KafkaContainer kafkaContainer;
@@ -125,5 +131,34 @@ class InfrastructureTest {
         assertThat(jdbcTemplate.queryForObject("select count(*) from outbox_event", Integer.class)).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("select event_type from outbox_event", String.class))
             .isEqualTo("alert.accepted.v1");
+    }
+
+    @Test
+    void recovers_alert_and_outbox_when_redis_is_duplicate_but_postgres_has_no_alert() {
+        IncomingAlert alert = IncomingAlert.sample(
+            "payment-recovery", "prod", "DatabaseUnavailable", Map.of("zone", "cn-recovery")
+        );
+        AlertFingerprint fingerprint = AlertFingerprint.from(alert);
+
+        // 模拟第一次请求已写入 Redis，但 PostgreSQL 事务最终失败并全部回滚。
+        assertThat(alertSuppressionService.suppress(fingerprint).decision()).isEqualTo(AlertDecision.ACCEPTED);
+
+        Long alertId = alertIngestionService.ingest(alert).alertId();
+
+        assertThat(jdbcTemplate.queryForObject(
+            "select count(*) from alert where fingerprint = ?",
+            Integer.class,
+            fingerprint.value()
+        )).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+            "select count(*) from outbox_event where aggregate_id = ?",
+            Integer.class,
+            alertId
+        )).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+            "select count(*) from alert_occurrence where alert_id = ?",
+            Integer.class,
+            alertId
+        )).isZero();
     }
 }

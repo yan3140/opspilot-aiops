@@ -2,29 +2,27 @@ package com.opspilot.alert.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
-import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.opspilot.alert.dto.AlertDecision;
+import com.opspilot.alert.dto.AlertIngestionResult;
 import com.opspilot.alert.dto.AlertSuppressionResult;
 import com.opspilot.alert.dto.IncomingAlert;
-import com.opspilot.alert.entity.AlertEntity;
 import com.opspilot.alert.exception.AlertRateLimitedException;
-import com.opspilot.alert.repository.AlertOccurrenceRepository;
-import com.opspilot.alert.repository.AlertRepository;
-import com.opspilot.event.repository.OutboxEventRepository;
+import com.opspilot.alert.service.AlertPersistenceService;
 import com.opspilot.alert.service.AlertSuppressionService;
 import com.opspilot.alert.support.AlertFingerprint;
+import com.opspilot.alert.support.TransientDatabaseRetryExecutor;
 import java.util.Map;
-import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.TransientDataAccessResourceException;
 
 @ExtendWith(MockitoExtension.class)
 class AlertIngestionServiceImplTest {
@@ -33,47 +31,77 @@ class AlertIngestionServiceImplTest {
     private AlertSuppressionService alertSuppressionService;
 
     @Mock
-    private AlertRepository alertRepository;
+    private AlertPersistenceService alertPersistenceService;
 
-    @Mock
-    private AlertOccurrenceRepository alertOccurrenceRepository;
-
-    @Mock
-    private OutboxEventRepository outboxEventRepository;
-
-    @InjectMocks
     private AlertIngestionServiceImpl alertIngestionService;
 
-    @Test
-    void saves_a_new_alert_when_redis_accepts_the_fingerprint() {
-        IncomingAlert alert = incomingAlert();
-        AlertEntity savedAlert = mock(AlertEntity.class);
-        given(alertSuppressionService.suppress(AlertFingerprint.from(alert)))
-            .willReturn(new AlertSuppressionResult(AlertDecision.ACCEPTED, 1, 300));
-        given(alertRepository.save(any(AlertEntity.class))).willReturn(savedAlert);
-        given(savedAlert.id()).willReturn(42L);
-
-        assertThat(alertIngestionService.ingest(alert).alertId()).isEqualTo(42L);
-
-        verify(alertRepository).save(any(AlertEntity.class));
-        verify(outboxEventRepository).save(any());
-        verifyNoInteractions(alertOccurrenceRepository);
+    @BeforeEach
+    void setUp() {
+        alertIngestionService = new AlertIngestionServiceImpl(
+            alertSuppressionService,
+            alertPersistenceService,
+            new TransientDatabaseRetryExecutor()
+        );
     }
 
     @Test
-    void records_only_an_occurrence_when_redis_marks_the_alert_as_a_duplicate() {
+    void persists_a_new_alert_when_redis_accepts_the_fingerprint() {
         IncomingAlert alert = incomingAlert();
-        AlertEntity existingAlert = mock(AlertEntity.class);
-        given(alertSuppressionService.suppress(AlertFingerprint.from(alert)))
-            .willReturn(new AlertSuppressionResult(AlertDecision.DUPLICATE, 2, 299));
-        given(alertRepository.findByFingerprint(AlertFingerprint.from(alert).value()))
-            .willReturn(Optional.of(existingAlert));
-        given(existingAlert.id()).willReturn(42L);
+        AlertFingerprint fingerprint = AlertFingerprint.from(alert);
+        given(alertSuppressionService.suppress(fingerprint))
+            .willReturn(new AlertSuppressionResult(AlertDecision.ACCEPTED, 1, 300));
+        given(alertPersistenceService.saveAccepted(fingerprint, alert))
+            .willReturn(AlertIngestionResult.accepted(42L));
 
         assertThat(alertIngestionService.ingest(alert).alertId()).isEqualTo(42L);
 
-        verify(existingAlert).recordDuplicate();
-        verify(alertOccurrenceRepository).save(any());
+        verify(alertPersistenceService).saveAccepted(fingerprint, alert);
+    }
+
+    @Test
+    void delegates_duplicate_recovery_to_the_transactional_persistence_service() {
+        IncomingAlert alert = incomingAlert();
+        AlertFingerprint fingerprint = AlertFingerprint.from(alert);
+        given(alertSuppressionService.suppress(fingerprint))
+            .willReturn(new AlertSuppressionResult(AlertDecision.DUPLICATE, 2, 299));
+        given(alertPersistenceService.recordDuplicateOrRecover(fingerprint, alert))
+            .willReturn(AlertIngestionResult.accepted(42L));
+
+        assertThat(alertIngestionService.ingest(alert).alertId()).isEqualTo(42L);
+
+        verify(alertPersistenceService).recordDuplicateOrRecover(fingerprint, alert);
+    }
+
+    @Test
+    void retries_only_the_database_work_without_running_redis_again() {
+        IncomingAlert alert = incomingAlert();
+        AlertFingerprint fingerprint = AlertFingerprint.from(alert);
+        given(alertSuppressionService.suppress(fingerprint))
+            .willReturn(new AlertSuppressionResult(AlertDecision.ACCEPTED, 1, 300));
+        given(alertPersistenceService.saveAccepted(fingerprint, alert))
+            .willThrow(new TransientDataAccessResourceException("database unavailable"))
+            .willThrow(new TransientDataAccessResourceException("database unavailable"))
+            .willReturn(AlertIngestionResult.accepted(42L));
+
+        assertThat(alertIngestionService.ingest(alert).alertId()).isEqualTo(42L);
+
+        verify(alertSuppressionService, times(1)).suppress(fingerprint);
+        verify(alertPersistenceService, times(3)).saveAccepted(fingerprint, alert);
+    }
+
+    @Test
+    void does_not_retry_a_non_transient_database_or_programming_error() {
+        IncomingAlert alert = incomingAlert();
+        AlertFingerprint fingerprint = AlertFingerprint.from(alert);
+        given(alertSuppressionService.suppress(fingerprint))
+            .willReturn(new AlertSuppressionResult(AlertDecision.ACCEPTED, 1, 300));
+        given(alertPersistenceService.saveAccepted(fingerprint, alert))
+            .willThrow(new IllegalStateException("invalid persistence state"));
+
+        assertThatThrownBy(() -> alertIngestionService.ingest(alert))
+            .isInstanceOf(IllegalStateException.class);
+
+        verify(alertPersistenceService, times(1)).saveAccepted(fingerprint, alert);
     }
 
     @Test
@@ -85,7 +113,7 @@ class AlertIngestionServiceImplTest {
         assertThatThrownBy(() -> alertIngestionService.ingest(alert))
             .isInstanceOf(AlertRateLimitedException.class);
 
-        verifyNoInteractions(alertRepository, alertOccurrenceRepository);
+        verifyNoInteractions(alertPersistenceService);
     }
 
     private IncomingAlert incomingAlert() {

@@ -30,17 +30,18 @@ flowchart LR
     V --> F[稳定指纹]
     F --> L[Redis Lua]
     L -->|ACCEPTED| A[保存 Alert]
-    L -->|DUPLICATE| O[更新 Alert + 保存 Occurrence]
+    L -->|DUPLICATE 且主告警存在| O[更新 Alert + 保存 Occurrence]
+    L -->|DUPLICATE 且主告警缺失| X[Task 5 恢复 Alert + Outbox]
     L -->|RATE_LIMITED| R[全局异常映射 429]
 ```
 
-Redis 调用是网络边界；数据库事务只覆盖 ACCEPTED/DUPLICATE 的 JPA 写入，不覆盖 Redis。该窗口差异由 Task 5 的数据库唯一约束和 Outbox 进一步收敛。
+Redis 调用是网络边界，不参与 PostgreSQL 事务。Task 5 已将数据库写入拆到独立 `AlertPersistenceServiceImpl`：一次请求只执行一次 Redis，数据库瞬时故障最多尝试 3 次；`DUPLICATE` 但主告警缺失时恢复 Alert + Outbox。
 
 ## 4. 核心知识点
 
 `AlertFingerprint` 是业务聚合键；`pod` 等易变标签不会把同一故障拆成新 Redis 键。Lua 的价值是把“读计数、加一、设置过期、判断”放在 Redis 单线程脚本内，避免多个请求竞争。
 
-白名单稳定标签解决“同一故障”；全局秒级键解决“总体流量”；两个键不能互相替代。`AlertSuppressionService` 只声明抑制能力，`AlertSuppressionServiceImpl` 封装 Redis Lua 调用；`AlertIngestionServiceImpl` 只读取它返回的 `AlertDecision`、count、TTL。
+白名单稳定标签解决“同一故障”；全局秒级键解决“总体流量”；两个键不能互相替代。`AlertSuppressionService` 只声明抑制能力，`AlertSuppressionServiceImpl` 封装 Redis Lua 调用；`AlertIngestionServiceImpl` 读取它返回的 `AlertDecision`、count、TTL，并在 Task 5 后把事务持久化委托给 `AlertPersistenceServiceImpl`。
 
 `AlertEntity.recordDuplicate()` 更新聚合次数/最后出现时间，`AlertOccurrenceEntity` 保留每次审计快照。前者利于工作台查询，后者利于回溯；不把每次告警都误当成独立诊断。
 
@@ -54,7 +55,7 @@ Redis 调用是网络边界；数据库事务只覆盖 ACCEPTED/DUPLICATE 的 JP
 
 [`ApiResponse`](../../src/main/java/com/opspilot/shared/api/ApiResponse.java) 把成功与失败的字段顺序固定为 `code`、`message`、`data`。[`GlobalApiExceptionHandler`](../../src/main/java/com/opspilot/shared/api/GlobalApiExceptionHandler.java) 将 Bean Validation 的字段错误放入 `data`，将限流和未知异常映射为安全的业务码；未知异常不会把数据库、Redis 或堆栈细节返回给调用者。
 
-`AlertWebhookControllerTest` 验证 HTTP 契约；`AlertIngestionServiceImplTest` 验证数据库访问边界；`AlertSuppressionServiceImplTest` 使用真实 Redis 容器验证脚本行为。三类测试分别保护接口、应用规则和基础设施协议。
+`AlertWebhookControllerTest` 验证 HTTP 契约；`AlertIngestionServiceImplTest` 验证决策与重试编排；`AlertPersistenceServiceImplTest` 验证数据库写入分支；`AlertSuppressionServiceImplTest` 使用真实 Redis 容器验证脚本行为。这些测试分别保护接口、应用规则、事务职责和基础设施协议。
 
 ## 6. 设计取舍
 
@@ -64,7 +65,7 @@ Redis 调用是网络边界；数据库事务只覆盖 ACCEPTED/DUPLICATE 的 JP
 
 ## 7. 高并发、可靠性与 AI 意义
 
-Lua 保证单 Redis 实例内原子性，TTL 防止键无限增长。Redis 不可用、主从切换、跨 Redis 分片以及吞吐量均未压测；数据库唯一约束与 Task 5 Outbox 尚未接入，因此不能声称端到端 exactly-once。
+Lua 保证单 Redis 实例内原子性，TTL 防止键无限增长。Task 5 已接入数据库有限重试、缺失记录恢复和 Outbox，但 Redis 不可用、主从切换、跨 Redis 分片以及吞吐量仍未压测；Kafka 采用至少一次投递，因此不能声称端到端 exactly-once。
 
 本阶段不调用 AI；它通过抑制重复告警保护后续昂贵模型调用，避免告警风暴放大模型成本。
 
@@ -90,11 +91,11 @@ Lua 保证单 Redis 实例内原子性，TTL 防止键无限增长。Redis 不�
 
 ## 10. 面试讲解
 
-60 秒：OpsPilot 的告警入口先计算稳定指纹，再用 Redis Lua 在一次执行中完成全局限流和窗口去重。首次告警保存聚合记录，重复告警只更新次数并留审计记录，超限直接 429，不访问数据库和未来的模型。Lua 用于消除多命令竞态，JPA 事务只覆盖数据库写入；可靠 Outbox 和 Kafka 投递按任务边界放到下一阶段。
+60 秒：OpsPilot 的告警入口先计算稳定指纹，再用 Redis Lua 在一次执行中完成全局限流和窗口去重。首次告警保存聚合记录，正常重复告警更新次数并留审计记录，超限直接 429。Task 5 进一步保证一次请求只执行一次 Redis，数据库瞬时故障有限重试；若 Redis 判重但数据库无主告警，则恢复 Alert + Outbox。Lua 消除 Redis 多命令竞态，PostgreSQL 事务只覆盖数据库写入。
 
 问题：为什么 Lua？原子避免竞态。为什么仍保存 occurrence？审计与趋势。Redis 挂了怎么办？后续由数据库唯一约束兜底，但本阶段未实现降级。为什么 429 不写库？保护下游。为什么 Outbox 后置？它需要独立事件模型与同事务测试。
 
-追问：全局限流公平吗？不完全公平，可按服务分片。Redis 重复键与数据库不一致怎么办？Task 5 用唯一约束与 Outbox 收敛。简历可写 Redis Lua 告警去重/限流和真实容器测试；不能写 QPS、抑制率或生产可靠性数字。
+追问：全局限流公平吗？不完全公平，可按服务分片。Redis 重复键与数据库不一致怎么办？Task 5 在数据库无主告警时恢复 Alert + Outbox，并只重试独立 PostgreSQL 事务，不重复执行 Lua。简历可写 Redis Lua 告警去重/限流和真实容器测试；不能写 QPS、抑制率或生产可靠性数字。
 
 ## 11. 掌握检查
 

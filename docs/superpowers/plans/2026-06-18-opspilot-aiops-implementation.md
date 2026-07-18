@@ -235,7 +235,7 @@ Expected: FAIL，Controller 与 Adapter 不存在。
 
 - [x] **Step 3: 实现原子脚本与接入服务**
 
-Lua 脚本在一个执行单元内完成全局秒级计数、指纹窗口计数和首次标记；返回三元组 `{decision,count,ttl}`。`AlertIngestionService` 只在 `ACCEPTED` 时保存告警；`DUPLICATE` 仅增加 occurrence；`RATE_LIMITED` 返回 429，不调用数据库或模型。Outbox 的创建与告警写入同事务的保证归入 Task 5，避免在 Outbox 类型、Repository 与发布器尚未建立前跨越任务边界。
+Lua 脚本在一个执行单元内完成全局秒级计数、指纹窗口计数和首次标记；返回三元组 `{decision,count,ttl}`。`ACCEPTED` 保存告警；`DUPLICATE` 在数据库已有主告警时增加 occurrence；`RATE_LIMITED` 返回 429，不调用数据库或模型。Task 5 后续补充了“Redis 判为重复但数据库为空时恢复 alert/outbox”以及数据库瞬时故障有限重试。Outbox 的创建与告警写入同事务的保证归入 Task 5，避免在 Outbox 类型、Repository 与发布器尚未建立前跨越任务边界。
 
 - [x] **Step 4: 运行测试并提交**
 
@@ -261,6 +261,11 @@ git commit -m "feat: ingest and suppress alert storms"
 - Create: `src/main/java/com/opspilot/event/config/KafkaTopics.java`
 - Create: `src/main/java/com/opspilot/event/config/KafkaConfiguration.java`
 - Modify: `src/main/java/com/opspilot/alert/service/impl/AlertIngestionServiceImpl.java`
+- Create: `src/main/java/com/opspilot/alert/service/AlertPersistenceService.java`
+- Create: `src/main/java/com/opspilot/alert/service/impl/AlertPersistenceServiceImpl.java`
+- Create: `src/main/java/com/opspilot/alert/support/TransientDatabaseRetryExecutor.java`
+- Test: `src/test/java/com/opspilot/alert/service/impl/AlertPersistenceServiceImplTest.java`
+- Test: `src/test/java/com/opspilot/alert/support/TransientDatabaseRetryExecutorTest.java`
 - Test: `src/test/java/com/opspilot/event/dto/AlertAcceptedEventTest.java`
 - Test: `src/test/java/com/opspilot/event/entity/OutboxEventEntityTest.java`
 - Test: `src/test/java/com/opspilot/event/service/impl/OutboxPublisherServiceImplTest.java`
@@ -280,13 +285,13 @@ Actual: FAIL，Outbox entity/repository/publisher 类型尚不存在，编译失
 
 - [x] **Step 3: 实现发布器**
 
-在已有 `AlertIngestionService` 的首次接受分支中，同一数据库事务内写入告警与 Outbox；`OutboxPublisherServiceImpl` 每 500ms 用 `FOR UPDATE SKIP LOCKED` 领取最多 100 条未发布事件，调用 `KafkaTemplate.send(...).get(3, SECONDS)`，成功后写入 `published_at`；topic 为 `alert.accepted.v1`，默认 6 分区、复制因子在本地为 1。事件以 `service` 为 key，并携带唯一 `eventId` 和 `alertId`。
+`AlertIngestionServiceImpl` 每个请求只执行一次 Redis 决策，PostgreSQL 动作由独立 `AlertPersistenceServiceImpl` 在新事务中完成；连接异常、死锁等瞬时故障按 100ms、300ms 退避最多共尝试 3 次，非瞬时异常不重试。Redis 返回 `DUPLICATE` 但数据库无主告警时，恢复创建 alert 与 Outbox。首次告警与 Outbox 在同一事务写入；`OutboxPublisherServiceImpl` 每 500ms 用 `FOR UPDATE SKIP LOCKED` 领取最多 100 条未发布事件，调用 `KafkaTemplate.send(...).get(3, SECONDS)`，成功后写入 `published_at`；topic 为 `alert.accepted.v1`，默认 6 分区、复制因子在本地为 1。事件以 `service` 为 key，并携带唯一 `eventId` 和 `alertId`。
 
 - [x] **Step 4: 运行测试并提交**
 
 Run: `mvn -B test`（通过 SSH 临时隧道连接虚拟机 Docker，Testcontainers 使用隔离 PostgreSQL/Redis/Kafka）
 
-Actual: PASS，`Tests run: 21, Failures: 0, Errors: 0, Skipped: 0`，总耗时 31.756 秒。集成断言包含真实 alert/outbox 同库提交和 `alert.accepted.v1` 主题 6 分区。
+Actual: PASS，最终 `Tests run: 30, Failures: 0, Errors: 0, Skipped: 0`，总耗时 20.633 秒。集成断言包含真实 alert/outbox 同库提交、Redis 已判重但 PostgreSQL 无记录时的恢复，以及 `alert.accepted.v1` 主题 6 分区。
 
 ```powershell
 git add AGENTS.md docs src/main/java/com/opspilot/alert src/main/java/com/opspilot/event src/test/java
