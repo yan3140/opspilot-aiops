@@ -1,4 +1,4 @@
-package com.opspilot.alert.application;
+package com.opspilot.alert.exception;
 
 public class AlertRateLimitedException extends RuntimeException {
 

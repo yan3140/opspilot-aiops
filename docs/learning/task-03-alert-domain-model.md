@@ -10,11 +10,11 @@
 
 ## 2. 完成内容
 
-- [`IncomingAlert.java`](../../src/main/java/com/opspilot/alert/domain/IncomingAlert.java)：不可变告警输入；构造时用 `Map.copyOf` 固化标签快照。
-- [`AlertFingerprint.java`](../../src/main/java/com/opspilot/alert/domain/AlertFingerprint.java)：保留 `cluster`、`namespace`、`zone`、`severity`，按键排序后对规范串进行 UTF-8 SHA-256。
-- [`AlertEntity.java`](../../src/main/java/com/opspilot/alert/domain/AlertEntity.java)：映射 `alert` 的指纹、业务维度、JSONB 标签和创建时间。
-- [`AlertRepository.java`](../../src/main/java/com/opspilot/alert/infra/AlertRepository.java)：提供 `findByFingerprint`。
-- [`AlertFingerprintTest.java`](../../src/test/java/com/opspilot/alert/domain/AlertFingerprintTest.java)：验证顺序无关、稳定维度敏感、易变标签忽略。
+- [`IncomingAlert.java`](../../src/main/java/com/opspilot/alert/dto/IncomingAlert.java)：不可变告警输入；构造时用 `Map.copyOf` 固化标签快照。
+- [`AlertFingerprint.java`](../../src/main/java/com/opspilot/alert/support/AlertFingerprint.java)：保留 `cluster`、`namespace`、`zone`、`severity`，按键排序后对规范串进行 UTF-8 SHA-256。
+- [`AlertEntity.java`](../../src/main/java/com/opspilot/alert/entity/AlertEntity.java)：映射 `alert` 的指纹、业务维度、JSONB 标签和创建时间。
+- [`AlertRepository.java`](../../src/main/java/com/opspilot/alert/repository/AlertRepository.java)：提供 `findByFingerprint`。
+- [`AlertFingerprintTest.java`](../../src/test/java/com/opspilot/alert/support/AlertFingerprintTest.java)：验证顺序无关、稳定维度敏感、易变标签忽略。
 
 未做输入格式校验、Webhook DTO、Redis Lua、实体持久化或并发冲突处理。它们需要 Task 4 的接入协议和事务语义，提前实现只会制造临时接口。
 
@@ -63,11 +63,11 @@ Hash 只处理字节，不理解 Map 的语义。相同标签若按不同顺序�
 
 ### JPA、JSONB 与唯一性
 
-[`AlertEntity.java`](../../src/main/java/com/opspilot/alert/domain/AlertEntity.java) 对应 [`V1__baseline.sql`](../../src/main/resources/db/migration/V1__baseline.sql) 的 `alert` 表。`@JdbcTypeCode(SqlTypes.JSON)` 将标签 Map 映射到 PostgreSQL `jsonb`，`fingerprint` 的 JPA 唯一声明与迁移中的 `UNIQUE` 约束一致。真正能处理多线程/多实例竞争的仍是数据库约束，不是 Java 注解或先查询再写。
+[`AlertEntity.java`](../../src/main/java/com/opspilot/alert/entity/AlertEntity.java) 对应 [`V1__baseline.sql`](../../src/main/resources/db/migration/V1__baseline.sql) 的 `alert` 表。`@JdbcTypeCode(SqlTypes.JSON)` 将标签 Map 映射到 PostgreSQL `jsonb`，`fingerprint` 的 JPA 唯一声明与迁移中的 `UNIQUE` 约束一致。真正能处理多线程/多实例竞争的仍是数据库约束，不是 Java 注解或先查询再写。
 
 ## 5. 关键代码讲解
 
-[`AlertFingerprint.from`](../../src/main/java/com/opspilot/alert/domain/AlertFingerprint.java) 决定指纹语义：
+[`AlertFingerprint.from`](../../src/main/java/com/opspilot/alert/support/AlertFingerprint.java) 决定指纹语义：
 
 ```java
 String labels = alert.labels().entrySet().stream()

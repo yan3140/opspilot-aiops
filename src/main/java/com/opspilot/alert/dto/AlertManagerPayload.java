@@ -1,6 +1,5 @@
-package com.opspilot.alert.api;
+package com.opspilot.alert.dto;
 
-import com.opspilot.alert.domain.IncomingAlert;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.util.Map;

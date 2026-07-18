@@ -1,6 +1,6 @@
-package com.opspilot.alert.infra;
+package com.opspilot.alert.repository;
 
-import com.opspilot.alert.domain.AlertEntity;
+import com.opspilot.alert.entity.AlertEntity;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 

@@ -1,20 +1,20 @@
-package com.opspilot.alert.infra;
+package com.opspilot.alert.service;
 
-import com.opspilot.alert.application.AlertDecision;
-import com.opspilot.alert.application.AlertSuppressionPort;
-import com.opspilot.alert.application.AlertSuppressionResult;
-import com.opspilot.alert.domain.AlertFingerprint;
+import com.opspilot.alert.dto.AlertDecision;
+import com.opspilot.alert.dto.AlertSuppressionResult;
+import com.opspilot.alert.support.AlertFingerprint;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Service;
 
-@Component
-public class RedisAlertSuppressionAdapter implements AlertSuppressionPort {
+@Service
+public class AlertSuppressionService {
 
     private static final DefaultRedisScript<List> ACCEPT_ALERT_SCRIPT = new DefaultRedisScript<>();
 
@@ -26,25 +26,35 @@ public class RedisAlertSuppressionAdapter implements AlertSuppressionPort {
     private final StringRedisTemplate redisTemplate;
     private final int requestsPerSecondLimit;
     private final Duration duplicateWindow;
+    private final Clock clock;
 
     @Autowired
-    public RedisAlertSuppressionAdapter(StringRedisTemplate redisTemplate) {
-        this(redisTemplate, 1_000, Duration.ofMinutes(5));
+    public AlertSuppressionService(StringRedisTemplate redisTemplate) {
+        this(redisTemplate, 1_000, Duration.ofMinutes(5), Clock.systemUTC());
     }
 
-    public RedisAlertSuppressionAdapter(
+    public AlertSuppressionService(
         StringRedisTemplate redisTemplate,
         int requestsPerSecondLimit,
         Duration duplicateWindow
     ) {
+        this(redisTemplate, requestsPerSecondLimit, duplicateWindow, Clock.systemUTC());
+    }
+
+    AlertSuppressionService(
+        StringRedisTemplate redisTemplate,
+        int requestsPerSecondLimit,
+        Duration duplicateWindow,
+        Clock clock
+    ) {
         this.redisTemplate = redisTemplate;
         this.requestsPerSecondLimit = requestsPerSecondLimit;
         this.duplicateWindow = duplicateWindow;
+        this.clock = clock;
     }
 
-    @Override
     public AlertSuppressionResult suppress(AlertFingerprint fingerprint) {
-        long epochSecond = Instant.now().getEpochSecond();
+        long epochSecond = Instant.now(clock).getEpochSecond();
         List<?> result = redisTemplate.execute(
             ACCEPT_ALERT_SCRIPT,
             List.of("opspilot:alerts:rate:" + epochSecond, "opspilot:alerts:fingerprint:" + fingerprint.value()),

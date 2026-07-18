@@ -1,7 +1,8 @@
-package com.opspilot.alert.domain;
+package com.opspilot.alert.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.opspilot.alert.dto.IncomingAlert;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;

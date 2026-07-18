@@ -1,7 +1,8 @@
-package com.opspilot.alert.api;
+package com.opspilot.alert.controller;
 
-import com.opspilot.alert.application.AlertIngestionResult;
-import com.opspilot.alert.application.AlertIngestionService;
+import com.opspilot.alert.dto.AlertManagerPayload;
+import com.opspilot.alert.dto.AlertIngestionResult;
+import com.opspilot.alert.service.AlertIngestionService;
 import com.opspilot.shared.api.ApiResponse;
 import jakarta.validation.Valid;
 import java.util.Map;

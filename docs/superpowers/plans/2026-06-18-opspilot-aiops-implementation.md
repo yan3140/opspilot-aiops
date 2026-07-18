@@ -19,7 +19,7 @@ opspilot-aiops/
 ├── .env.example
 ├── src/main/java/com/opspilot/
 │   ├── OpsPilotApplication.java
-│   ├── alert/          # Webhook、告警领域模型、指纹、Redis 抑制
+│   ├── alert/          # 传统 MVC：controller、service、repository、entity、dto、exception、support
 │   ├── event/          # Outbox 发布与 Kafka 配置
 │   ├── diagnosis/      # 状态机、任务消费、编排与结果
 │   ├── evidence/       # Prometheus/Loki 只读客户端
@@ -158,14 +158,14 @@ git commit -m "build: add local data infrastructure"
 
 ### Task 3: 告警指纹与领域模型
 
-**Status**: 已完成（2026-07-13）
+**Status**: 已完成（2026-07-13）。2026-07-18 已随 Task 4 收尾整理为传统 MVC 目录，行为不变。
 
 **Files:**
-- Create: `src/main/java/com/opspilot/alert/domain/AlertFingerprint.java`
-- Create: `src/main/java/com/opspilot/alert/domain/IncomingAlert.java`
-- Create: `src/main/java/com/opspilot/alert/domain/AlertEntity.java`
-- Create: `src/main/java/com/opspilot/alert/infra/AlertRepository.java`
-- Test: `src/test/java/com/opspilot/alert/domain/AlertFingerprintTest.java`
+- Create: `src/main/java/com/opspilot/alert/support/AlertFingerprint.java`
+- Create: `src/main/java/com/opspilot/alert/dto/IncomingAlert.java`
+- Create: `src/main/java/com/opspilot/alert/entity/AlertEntity.java`
+- Create: `src/main/java/com/opspilot/alert/repository/AlertRepository.java`
+- Test: `src/test/java/com/opspilot/alert/support/AlertFingerprintTest.java`
 
 - [x] **Step 1: 写指纹测试**
 
@@ -205,19 +205,19 @@ git commit -m "feat: model alerts and stable fingerprints"
 
 ### Task 4: Webhook、Redis 去重与限流
 
-**Status**: 已完成（2026-07-18）。Outbox 原子写入已按依赖关系调整至 Task 5。收尾修正已为普通 JSON API 增加统一 `code`、`message`、`data` 响应与全局异常映射；SSE 和 Actuator 等协议型端点不适用该包装。
+**Status**: 已完成（2026-07-18）。Outbox 原子写入已按依赖关系调整至 Task 5。收尾修正已为普通 JSON API 增加统一 `code`、`message`、`data` 响应与全局异常映射，并将告警模块收敛为传统 MVC 目录；SSE 和 Actuator 等协议型端点不适用该包装。
 
 **Files:**
-- Create: `src/main/java/com/opspilot/alert/api/AlertWebhookController.java`
-- Create: `src/main/java/com/opspilot/alert/api/AlertManagerPayload.java`
-- Create: `src/main/java/com/opspilot/alert/application/AlertIngestionService.java`
-- Create: `src/main/java/com/opspilot/alert/application/AlertSuppressionPort.java`
-- Create: `src/main/java/com/opspilot/alert/infra/RedisAlertSuppressionAdapter.java`
+- Create: `src/main/java/com/opspilot/alert/controller/AlertWebhookController.java`
+- Create: `src/main/java/com/opspilot/alert/dto/AlertManagerPayload.java`
+- Create: `src/main/java/com/opspilot/alert/service/AlertIngestionService.java`
+- Create: `src/main/java/com/opspilot/alert/service/AlertSuppressionService.java`
+- Create: `src/main/java/com/opspilot/alert/exception/AlertRateLimitedException.java`
 - Create: `src/main/java/com/opspilot/shared/api/ApiResponse.java`
 - Create: `src/main/java/com/opspilot/shared/api/GlobalApiExceptionHandler.java`
 - Create: `src/main/resources/redis/accept-alert.lua`
-- Test: `src/test/java/com/opspilot/alert/api/AlertWebhookControllerTest.java`
-- Test: `src/test/java/com/opspilot/alert/infra/RedisAlertSuppressionAdapterTest.java`
+- Test: `src/test/java/com/opspilot/alert/controller/AlertWebhookControllerTest.java`
+- Test: `src/test/java/com/opspilot/alert/service/AlertSuppressionServiceTest.java`
 
 - [x] **Step 1: 写 API 与 Redis 原子行为测试**
 
@@ -225,7 +225,7 @@ MockMvc 测试 `POST /api/v1/alerts/webhook`：合法 payload 返回 `202` 和 `
 
 - [x] **Step 2: 运行测试确认失败**
 
-Run: `mvn -B -Dtest=AlertWebhookControllerTest,RedisAlertSuppressionAdapterTest test`
+Run: `mvn -B -Dtest=AlertWebhookControllerTest,AlertSuppressionServiceTest test`
 
 Expected: FAIL，Controller 与 Adapter 不存在。
 
@@ -235,7 +235,7 @@ Lua 脚本在一个执行单元内完成全局秒级计数、指纹窗口计数�
 
 - [x] **Step 4: 运行测试并提交**
 
-Run: `mvn -B -Dtest=AlertWebhookControllerTest,AlertIngestionServiceTest,RedisAlertSuppressionAdapterTest,InfrastructureTest test`
+Run: `mvn -B -Dtest=AlertWebhookControllerTest,AlertIngestionServiceTest,AlertSuppressionServiceTest,InfrastructureTest test`
 
 Expected: PASS。
 

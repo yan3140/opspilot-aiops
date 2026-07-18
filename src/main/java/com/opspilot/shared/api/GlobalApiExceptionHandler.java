@@ -1,6 +1,6 @@
 package com.opspilot.shared.api;
 
-import com.opspilot.alert.application.AlertRateLimitedException;
+import com.opspilot.alert.exception.AlertRateLimitedException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;

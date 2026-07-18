@@ -1,27 +1,30 @@
-package com.opspilot.alert.application;
+package com.opspilot.alert.service;
 
-import com.opspilot.alert.domain.IncomingAlert;
-import com.opspilot.alert.domain.AlertEntity;
-import com.opspilot.alert.domain.AlertFingerprint;
-import com.opspilot.alert.domain.AlertOccurrenceEntity;
-import com.opspilot.alert.infra.AlertOccurrenceRepository;
-import com.opspilot.alert.infra.AlertRepository;
+import com.opspilot.alert.dto.AlertDecision;
+import com.opspilot.alert.dto.AlertIngestionResult;
+import com.opspilot.alert.dto.IncomingAlert;
+import com.opspilot.alert.entity.AlertEntity;
+import com.opspilot.alert.entity.AlertOccurrenceEntity;
+import com.opspilot.alert.exception.AlertRateLimitedException;
+import com.opspilot.alert.repository.AlertOccurrenceRepository;
+import com.opspilot.alert.repository.AlertRepository;
+import com.opspilot.alert.support.AlertFingerprint;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AlertIngestionService {
 
-    private final AlertSuppressionPort alertSuppressionPort;
+    private final AlertSuppressionService alertSuppressionService;
     private final AlertRepository alertRepository;
     private final AlertOccurrenceRepository alertOccurrenceRepository;
 
     public AlertIngestionService(
-        AlertSuppressionPort alertSuppressionPort,
+        AlertSuppressionService alertSuppressionService,
         AlertRepository alertRepository,
         AlertOccurrenceRepository alertOccurrenceRepository
     ) {
-        this.alertSuppressionPort = alertSuppressionPort;
+        this.alertSuppressionService = alertSuppressionService;
         this.alertRepository = alertRepository;
         this.alertOccurrenceRepository = alertOccurrenceRepository;
     }
@@ -29,7 +32,7 @@ public class AlertIngestionService {
     @Transactional
     public AlertIngestionResult ingest(IncomingAlert alert) {
         AlertFingerprint fingerprint = AlertFingerprint.from(alert);
-        return switch (alertSuppressionPort.suppress(fingerprint).decision()) {
+        return switch (alertSuppressionService.suppress(fingerprint).decision()) {
             case ACCEPTED -> saveAcceptedAlert(fingerprint, alert);
             case DUPLICATE -> recordDuplicate(fingerprint, alert);
             case RATE_LIMITED -> throw new AlertRateLimitedException();

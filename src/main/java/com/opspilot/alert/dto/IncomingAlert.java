@@ -1,4 +1,4 @@
-package com.opspilot.alert.domain;
+package com.opspilot.alert.dto;
 
 import java.util.Map;
 

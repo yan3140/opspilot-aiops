@@ -1,5 +1,7 @@
-package com.opspilot.alert.domain;
+package com.opspilot.alert.entity;
 
+import com.opspilot.alert.dto.IncomingAlert;
+import com.opspilot.alert.support.AlertFingerprint;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;

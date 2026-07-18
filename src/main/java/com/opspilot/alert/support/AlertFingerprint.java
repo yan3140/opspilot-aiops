@@ -1,5 +1,6 @@
-package com.opspilot.alert.domain;
+package com.opspilot.alert.support;
 
+import com.opspilot.alert.dto.IncomingAlert;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;

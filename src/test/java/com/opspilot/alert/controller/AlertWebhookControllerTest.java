@@ -1,4 +1,4 @@
-package com.opspilot.alert.api;
+package com.opspilot.alert.controller;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
@@ -7,9 +7,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.opspilot.alert.application.AlertIngestionResult;
-import com.opspilot.alert.application.AlertIngestionService;
-import com.opspilot.alert.application.AlertRateLimitedException;
+import com.opspilot.alert.dto.AlertIngestionResult;
+import com.opspilot.alert.exception.AlertRateLimitedException;
+import com.opspilot.alert.service.AlertIngestionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -38,7 +38,7 @@ class AlertWebhookControllerTest {
                       "environment": "prod",
                       "rule": "HighLatency",
                       "labels": {"zone": "cn-a"}
-            }
+                    }
                     """))
             .andExpect(status().isAccepted())
             .andExpect(jsonPath("$.code").value("SUCCESS"))

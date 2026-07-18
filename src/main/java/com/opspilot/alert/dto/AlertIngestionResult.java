@@ -1,4 +1,4 @@
-package com.opspilot.alert.application;
+package com.opspilot.alert.dto;
 
 public record AlertIngestionResult(Long alertId) {
 
