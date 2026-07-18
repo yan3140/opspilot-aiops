@@ -205,6 +205,8 @@ git commit -m "feat: model alerts and stable fingerprints"
 
 ### Task 4: Webhook、Redis 去重与限流
 
+**Status**: 已完成（2026-07-18）。Outbox 原子写入已按依赖关系调整至 Task 5。
+
 **Files:**
 - Create: `src/main/java/com/opspilot/alert/api/AlertWebhookController.java`
 - Create: `src/main/java/com/opspilot/alert/api/AlertmanagerPayload.java`
@@ -215,23 +217,23 @@ git commit -m "feat: model alerts and stable fingerprints"
 - Test: `src/test/java/com/opspilot/alert/api/AlertWebhookControllerTest.java`
 - Test: `src/test/java/com/opspilot/alert/infra/RedisAlertSuppressionAdapterTest.java`
 
-- [ ] **Step 1: 写 API 与 Redis 原子行为测试**
+- [x] **Step 1: 写 API 与 Redis 原子行为测试**
 
 MockMvc 测试 `POST /api/v1/alerts/webhook`：合法 payload 返回 `202` 和 `alertId`；缺少 service 返回 `400`。Redis 集成测试要求相同指纹首次返回 `ACCEPTED`，窗口内再次返回 `DUPLICATE` 并将 count 从 1 增至 2，超过每秒阈值返回 `RATE_LIMITED`。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `mvn -B -Dtest=AlertWebhookControllerTest,RedisAlertSuppressionAdapterTest test`
 
 Expected: FAIL，Controller 与 Adapter 不存在。
 
-- [ ] **Step 3: 实现原子脚本与接入服务**
+- [x] **Step 3: 实现原子脚本与接入服务**
 
-Lua 脚本在一个执行单元内完成全局秒级计数、指纹窗口计数和首次标记；返回三元组 `{decision,count,ttl}`。`AlertIngestionService` 只在 `ACCEPTED` 时保存告警并创建 Outbox；`DUPLICATE` 仅增加 occurrence；`RATE_LIMITED` 返回 429，不调用数据库或模型。
+Lua 脚本在一个执行单元内完成全局秒级计数、指纹窗口计数和首次标记；返回三元组 `{decision,count,ttl}`。`AlertIngestionService` 只在 `ACCEPTED` 时保存告警；`DUPLICATE` 仅增加 occurrence；`RATE_LIMITED` 返回 429，不调用数据库或模型。Outbox 的创建与告警写入同事务的保证归入 Task 5，避免在 Outbox 类型、Repository 与发布器尚未建立前跨越任务边界。
 
-- [ ] **Step 4: 运行测试并提交**
+- [x] **Step 4: 运行测试并提交**
 
-Run: `mvn -B -Dtest=AlertWebhookControllerTest,RedisAlertSuppressionAdapterTest test`
+Run: `mvn -B -Dtest=AlertWebhookControllerTest,AlertIngestionServiceTest,RedisAlertSuppressionAdapterTest,InfrastructureTest test`
 
 Expected: PASS。
 
@@ -262,7 +264,7 @@ Expected: FAIL，发布器不存在。
 
 - [ ] **Step 3: 实现发布器**
 
-`OutboxPublisher` 每 500ms 用 `FOR UPDATE SKIP LOCKED` 领取最多 100 条未发布事件，调用 `KafkaTemplate.send(...).get(3, SECONDS)`，成功后写入 `published_at`；topic 为 `alert.accepted.v1`，默认 6 分区、复制因子在本地为 1。
+在已有 `AlertIngestionService` 的首次接受分支中，同一数据库事务内写入告警与 Outbox；`OutboxPublisher` 每 500ms 用 `FOR UPDATE SKIP LOCKED` 领取最多 100 条未发布事件，调用 `KafkaTemplate.send(...).get(3, SECONDS)`，成功后写入 `published_at`；topic 为 `alert.accepted.v1`，默认 6 分区、复制因子在本地为 1。
 
 - [ ] **Step 4: 运行测试并提交**
 

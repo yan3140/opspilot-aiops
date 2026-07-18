@@ -35,8 +35,14 @@ public class AlertEntity {
     @Column(nullable = false, columnDefinition = "jsonb")
     private Map<String, String> labels;
 
+    @Column(name = "occurrence_count", nullable = false)
+    private long occurrenceCount;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
+
+    @Column(name = "last_seen_at", nullable = false)
+    private Instant lastSeenAt;
 
     protected AlertEntity() {
     }
@@ -48,6 +54,8 @@ public class AlertEntity {
         this.ruleName = alert.rule();
         this.labels = Map.copyOf(alert.labels());
         this.createdAt = Instant.now();
+        this.lastSeenAt = createdAt;
+        this.occurrenceCount = 1;
     }
 
     public Long id() {
@@ -56,5 +64,10 @@ public class AlertEntity {
 
     public String fingerprint() {
         return fingerprint;
+    }
+
+    public void recordDuplicate() {
+        occurrenceCount++;
+        lastSeenAt = Instant.now();
     }
 }

@@ -1,0 +1,102 @@
+# Task 04：Webhook 接入、Redis 去重与限流
+
+## 1. 阶段目标
+
+本阶段把外部告警变成受控的内部写入：HTTP 请求先校验，再用 Redis 原子判定接受、重复或限流。输入是服务、环境、规则和标签；输出是 `202 + alertId`、`400` 或 `429`。依赖 Task 2 的表与 Redis、Task 3 的稳定指纹；Outbox/Kafka 留给 Task 5。
+
+## 2. 完成内容
+
+- `AlertWebhookController` 与 `AlertmanagerPayload`：`POST /api/v1/alerts/webhook`，校验必填字段。
+- `RedisAlertSuppressionAdapter` 与 `accept-alert.lua`：一个 Lua 脚本完成秒级计数、指纹计数和 TTL。
+- `AlertIngestionService`：首次保存 `AlertEntity`，重复更新聚合并保存 `AlertOccurrenceEntity`，限流不访问数据库。
+- 新增 occurrence repository、429 异常映射和 Spring Boot 4 MVC 测试 starter。
+
+本阶段未创建 Outbox、Kafka topic、消费者、重试或死信；这些是 Task 5/6 的职责。
+
+## 3. 执行流程
+
+1. Controller 用 Bean Validation 拒绝缺少 `service` 的请求。
+2. payload 转为不可变 `IncomingAlert`，计算 Task 3 指纹。
+3. Lua 先递增全局秒级键；超限返回 `RATE_LIMITED`，不再碰指纹键。
+4. 未超限时递增指纹键：首次为 `ACCEPTED`，窗口内为 `DUPLICATE`。
+5. 服务在事务内按决策保存新告警或新增 occurrence；限流抛异常，由 Advice 映射 429。
+
+```mermaid
+flowchart LR
+    H[Webhook] --> V[校验]
+    V --> F[稳定指纹]
+    F --> L[Redis Lua]
+    L -->|ACCEPTED| A[保存 Alert]
+    L -->|DUPLICATE| O[更新 Alert + 保存 Occurrence]
+    L -->|RATE_LIMITED| R[429]
+```
+
+Redis 调用是网络边界；数据库事务只覆盖 ACCEPTED/DUPLICATE 的 JPA 写入，不覆盖 Redis。该窗口差异由 Task 5 的数据库唯一约束和 Outbox 进一步收敛。
+
+## 4. 核心知识点
+
+`AlertFingerprint` 是业务聚合键；`pod` 等易变标签不会把同一故障拆成新 Redis 键。Lua 的价值是把“读计数、加一、设置过期、判断”放在 Redis 单线程脚本内，避免多个请求竞争。
+
+白名单稳定标签解决“同一故障”；全局秒级键解决“总体流量”；两个键不能互相替代。`AlertSuppressionPort` 是应用层 seam，调用者只得到 `AlertDecision`、count、TTL，不依赖 Redis 命令或键名。
+
+`AlertEntity.recordDuplicate()` 更新聚合次数/最后出现时间，`AlertOccurrenceEntity` 保留每次审计快照。前者利于工作台查询，后者利于回溯；不把每次告警都误当成独立诊断。
+
+## 5. 关键代码讲解
+
+[`accept-alert.lua`](../../src/main/resources/redis/accept-alert.lua) 先处理全局键，超限即返回；只有未超限才递增指纹键，因此被拒绝请求不会污染重复计数。[`AlertIngestionService`](../../src/main/java/com/opspilot/alert/application/AlertIngestionService.java) 用 `switch` 将三个决策显式分开，`RATE_LIMITED` 分支在任何 repository 调用前退出。
+
+`AlertWebhookControllerTest` 验证 HTTP 契约；`AlertIngestionServiceTest` 验证数据库访问边界；`RedisAlertSuppressionAdapterTest` 使用真实 Redis 容器验证脚本行为。三类测试分别保护接口、应用规则和基础设施协议。
+
+## 6. 设计取舍
+
+当前用一个 Lua 脚本而非 Java 的 `GET`/`SET` 多次往返：后者在并发下会产生竞态。当前键按单个全局秒限流，简单但可能让一个服务影响另一个服务；真实大型系统可改为按租户/服务分片的令牌桶。
+
+结果、限流、重复记录没有拆成更多表；Redis 是短期控制面，PostgreSQL 是审计/业务事实。Outbox 不提前塞进本 Task，避免在没有事件模型时制造浅模块。
+
+## 7. 高并发、可靠性与 AI 意义
+
+Lua 保证单 Redis 实例内原子性，TTL 防止键无限增长。Redis 不可用、主从切换、跨 Redis 分片以及吞吐量均未压测；数据库唯一约束与 Task 5 Outbox 尚未接入，因此不能声称端到端 exactly-once。
+
+本阶段不调用 AI；它通过抑制重复告警保护后续昂贵模型调用，避免告警风暴放大模型成本。
+
+## 8. 问题与排查过程
+
+1. 初始 MockMvc 测试缺少 Spring Boot 4 的 MVC 测试模块；加入 `spring-boot-starter-webmvc-test` 后使用真实 `@WebMvcTest`。
+2. 完整上下文首次失败：adapter 有两个构造器，Spring 无法选择。给生产构造器标记 `@Autowired` 后通过。
+3. 429 测试先失败并抛出未处理异常；增加 `@RestControllerAdvice` 后稳定返回 429。
+
+## 9. 测试与验证
+
+- RED：`AlertWebhookControllerTest`，Controller/Service 类型不存在；随后通过。
+- RED：`RedisAlertSuppressionAdapterTest`，Lua adapter/决策类型不存在；随后 2/0/0/0。
+- RED：`AlertIngestionServiceTest`，occurrence repository、聚合更新、限流异常不存在；随后 3/0/0/0。
+- 最终命令：`mvn -B -Dtest=AlertWebhookControllerTest,AlertIngestionServiceTest,RedisAlertSuppressionAdapterTest,InfrastructureTest test`（临时 SSH Docker 隧道与 Dragonwell 21）。结果：10/0/0/0。
+
+未验证：真实 Alertmanager 完整 payload 格式、Redis 故障降级、并发压测和远程开发库的 Flyway 执行。
+
+## 10. 面试讲解
+
+60 秒：OpsPilot 的告警入口先计算稳定指纹，再用 Redis Lua 在一次执行中完成全局限流和窗口去重。首次告警保存聚合记录，重复告警只更新次数并留审计记录，超限直接 429，不访问数据库和未来的模型。Lua 用于消除多命令竞态，JPA 事务只覆盖数据库写入；可靠 Outbox 和 Kafka 投递按任务边界放到下一阶段。
+
+问题：为什么 Lua？原子避免竞态。为什么仍保存 occurrence？审计与趋势。Redis 挂了怎么办？后续由数据库唯一约束兜底，但本阶段未实现降级。为什么 429 不写库？保护下游。为什么 Outbox 后置？它需要独立事件模型与同事务测试。
+
+追问：全局限流公平吗？不完全公平，可按服务分片。Redis 重复键与数据库不一致怎么办？Task 5 用唯一约束与 Outbox 收敛。简历可写 Redis Lua 告警去重/限流和真实容器测试；不能写 QPS、抑制率或生产可靠性数字。
+
+## 11. 掌握检查
+
+1. 为什么 `INCR` 和 `EXPIRE` 要在 Lua 中？
+2. 如果先递增指纹键、再判断全局限流会怎样？
+3. 为什么 `RATE_LIMITED` 不应写 occurrence？
+4. 去掉 `AlertOccurrenceEntity` 会失去什么？
+
+<details><summary>参考答案</summary>
+
+1. 避免并发间隔。2. 被拒请求会污染重复统计。3. 它未被系统接收。4. 无法审计每次原始观测与时间。
+
+</details>
+
+## 12. 扩展练习
+
+1. 简单，20 分钟：为 Redis 键 TTL 写断言。
+2. 中等，40 分钟：按 service 拆分限流键并增加测试。
+3. 中等，60 分钟：用并发 100 请求验证 Lua 只有一个 ACCEPTED；该实验不自动加入范围。
