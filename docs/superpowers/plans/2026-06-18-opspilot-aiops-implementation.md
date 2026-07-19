@@ -302,6 +302,8 @@ git commit -m "feat: publish alerts through transactional outbox"
 
 ### Task 6: 幂等诊断消费与状态机
 
+**Status:** 已完成。2026-07-19 按测试先行实现 `alert.accepted.v1` 消费端：相同 `eventId` 只创建一个 `PENDING` 诊断任务和一条 `DIAGNOSIS_CREATED` 进度；显式状态机限制主路径、失败/降级终态和终态不可回退；schema 错误直接进入固定 DLT，其余异常按 1、2、4 秒重试三次后进入 DLT。Kafka 使用 record ack，数据库事务提交失败时 listener 抛出异常且不确认当前记录。真实 Testcontainers Kafka/PostgreSQL 验证了消费、重试、死信 header 和幂等行为，全量回归 39 个测试通过。
+
 **Files:**
 - Create: `src/main/java/com/opspilot/diagnosis/dto/DiagnosisStatus.java`
 - Create: `src/main/java/com/opspilot/diagnosis/entity/DiagnosisTaskEntity.java`
@@ -309,32 +311,41 @@ git commit -m "feat: publish alerts through transactional outbox"
 - Create: `src/main/java/com/opspilot/diagnosis/repository/DiagnosisTaskRepository.java`
 - Create: `src/main/java/com/opspilot/diagnosis/service/AlertAcceptedConsumerService.java`
 - Create: `src/main/java/com/opspilot/diagnosis/service/impl/AlertAcceptedConsumerServiceImpl.java`
+- Create: `src/main/java/com/opspilot/diagnosis/exception/AlertEventSchemaException.java`
 - Create: `src/main/java/com/opspilot/event/config/KafkaErrorConfiguration.java`
+- Create: `src/main/java/com/opspilot/progress/entity/ProgressEventEntity.java`
+- Create: `src/main/java/com/opspilot/progress/repository/ProgressEventRepository.java`
+- Modify: `src/main/java/com/opspilot/event/config/KafkaConfiguration.java`
+- Modify: `src/main/java/com/opspilot/event/config/KafkaTopics.java`
+- Modify: `src/main/resources/application.yml`
 - Test: `src/test/java/com/opspilot/diagnosis/support/DiagnosisStateMachineTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/entity/DiagnosisTaskEntityTest.java`
 - Test: `src/test/java/com/opspilot/diagnosis/service/impl/AlertAcceptedConsumerTest.java`
+- Test: `src/test/java/com/opspilot/event/config/KafkaErrorConfigurationTest.java`
+- Modify: `src/test/java/com/opspilot/support/InfrastructureTest.java`
 
-- [ ] **Step 1: 写状态与重复消费测试**
+- [x] **Step 1: 写状态与重复消费测试**
 
 允许的主路径为 `PENDING -> COLLECTING_EVIDENCE -> RETRIEVING_KNOWLEDGE -> REASONING -> SUCCEEDED`；任意非终态可进入 `DEGRADED` 或 `FAILED`；终态不可迁移。相同 `eventId` 消费两次只能创建一个任务并只发出一次首个进度事件。可重试异常按 1 秒、2 秒、4 秒退避三次，随后消息进入 `alert.accepted.v1.dlt`；不可重试的 schema 错误直接进入死信主题。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `mvn -B -Dtest=DiagnosisStateMachineTest,AlertAcceptedConsumerTest test`
 
 Expected: FAIL。
 
-- [ ] **Step 3: 实现状态机和消费者**
+- [x] **Step 3: 实现状态机和消费者**
 
 状态机以显式 `Map<DiagnosisStatus, Set<DiagnosisStatus>>` 校验迁移，非法迁移抛 `IllegalStateException`。消费者在短事务内按 `eventId` 插入任务，依赖数据库唯一约束处理并发重复；ack 仅在事务成功后完成。`KafkaErrorConfiguration` 使用 `DefaultErrorHandler` 和 `DeadLetterPublishingRecoverer` 落入固定 DLT，并为死信消息添加原 topic、partition、offset 和异常类型 header。
 
-- [ ] **Step 4: 运行测试并提交**
+- [x] **Step 4: 运行测试并提交**
 
-Run: `mvn -B -Dtest=DiagnosisStateMachineTest,AlertAcceptedConsumerTest test`
+Run: `mvn -B -Dtest=DiagnosisStateMachineTest,DiagnosisTaskEntityTest,KafkaErrorConfigurationTest,AlertAcceptedConsumerTest,InfrastructureTest test`
 
-Expected: PASS。
+Actual: PASS，`Tests run: 13, Failures: 0, Errors: 0, Skipped: 0`。随后执行 `mvn -B test`，全量 `Tests run: 39, Failures: 0, Errors: 0, Skipped: 0`。
 
 ```powershell
-git add src/main/java/com/opspilot/diagnosis src/test/java/com/opspilot/diagnosis
+git add docs src/main/java/com/opspilot/diagnosis src/main/java/com/opspilot/progress src/main/java/com/opspilot/event/config src/main/resources/application.yml src/test/java
 git commit -m "feat: add idempotent diagnosis state machine"
 ```
 
@@ -460,7 +471,8 @@ git commit -m "feat: orchestrate evidence-grounded AI diagnosis"
 **Files:**
 - Create: `src/main/java/com/opspilot/progress/service/ProgressEventService.java`
 - Create: `src/main/java/com/opspilot/progress/service/impl/ProgressEventServiceImpl.java`
-- Create: `src/main/java/com/opspilot/progress/repository/ProgressEventRepository.java`
+- Modify: `src/main/java/com/opspilot/progress/entity/ProgressEventEntity.java`（Task 6 已创建首个进度事件模型）
+- Modify: `src/main/java/com/opspilot/progress/repository/ProgressEventRepository.java`（Task 6 已创建最小仓储）
 - Create: `src/main/java/com/opspilot/progress/controller/DiagnosisProgressController.java`
 - Create: `src/main/java/com/opspilot/diagnosis/controller/DiagnosisQueryController.java`
 - Create: `src/main/java/com/opspilot/diagnosis/dto/DiagnosisDetailResponse.java`

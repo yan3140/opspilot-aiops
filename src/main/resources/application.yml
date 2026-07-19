@@ -1,6 +1,11 @@
 spring:
   application:
     name: opspilot
+  kafka:
+    consumer:
+      group-id: opspilot-diagnosis
+    listener:
+      ack-mode: record
   profiles:
     default: local
   threads:

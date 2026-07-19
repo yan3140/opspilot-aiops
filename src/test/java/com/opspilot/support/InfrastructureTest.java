@@ -54,12 +54,16 @@ class InfrastructureTest {
             var topic = new NewTopic("infrastructure-test", 1, (short) 1);
             adminClient.createTopics(List.of(topic)).all().get(30, TimeUnit.SECONDS);
             assertThat(adminClient.listTopics().names().get(30, TimeUnit.SECONDS))
-                .contains("infrastructure-test", KafkaTopics.ALERT_ACCEPTED);
-            assertThat(adminClient.describeTopics(List.of(KafkaTopics.ALERT_ACCEPTED))
+                .contains("infrastructure-test", KafkaTopics.ALERT_ACCEPTED, KafkaTopics.ALERT_ACCEPTED_DLT);
+            var topicDescriptions = adminClient.describeTopics(List.of(
+                KafkaTopics.ALERT_ACCEPTED,
+                KafkaTopics.ALERT_ACCEPTED_DLT
+            ))
                 .allTopicNames()
-                .get(30, TimeUnit.SECONDS)
-                .get(KafkaTopics.ALERT_ACCEPTED)
-                .partitions())
+                .get(30, TimeUnit.SECONDS);
+            assertThat(topicDescriptions.get(KafkaTopics.ALERT_ACCEPTED).partitions())
+                .hasSize(6);
+            assertThat(topicDescriptions.get(KafkaTopics.ALERT_ACCEPTED_DLT).partitions())
                 .hasSize(6);
             adminClient.deleteTopics(List.of("infrastructure-test")).all().get(30, TimeUnit.SECONDS);
         }
@@ -123,13 +127,25 @@ class InfrastructureTest {
 
     @Test
     void accepts_an_alert_and_writes_its_outbox_event_in_the_same_database_transaction() {
-        alertIngestionService.ingest(IncomingAlert.sample(
-            "checkout", "prod", "HighLatency", Map.of("zone", "cn-a")
+        var result = alertIngestionService.ingest(IncomingAlert.sample(
+            "checkout-infrastructure", "prod", "HighLatency", Map.of("zone", "cn-a")
         ));
 
-        assertThat(jdbcTemplate.queryForObject("select count(*) from alert", Integer.class)).isEqualTo(1);
-        assertThat(jdbcTemplate.queryForObject("select count(*) from outbox_event", Integer.class)).isEqualTo(1);
-        assertThat(jdbcTemplate.queryForObject("select event_type from outbox_event", String.class))
+        assertThat(jdbcTemplate.queryForObject(
+            "select count(*) from alert where id = ?",
+            Integer.class,
+            result.alertId()
+        )).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+            "select count(*) from outbox_event where aggregate_id = ?",
+            Integer.class,
+            result.alertId()
+        )).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+            "select event_type from outbox_event where aggregate_id = ?",
+            String.class,
+            result.alertId()
+        ))
             .isEqualTo("alert.accepted.v1");
     }
 

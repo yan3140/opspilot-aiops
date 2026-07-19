@@ -16,4 +16,10 @@ public class KafkaConfiguration {
     NewTopic alertAcceptedTopic() {
         return TopicBuilder.name(KafkaTopics.ALERT_ACCEPTED).partitions(6).replicas(1).build();
     }
+
+    /** DLT 与原主题保持相同分区数，死信可保留原分区对应关系。 */
+    @Bean
+    NewTopic alertAcceptedDeadLetterTopic() {
+        return TopicBuilder.name(KafkaTopics.ALERT_ACCEPTED_DLT).partitions(6).replicas(1).build();
+    }
 }
