@@ -351,9 +351,14 @@ git commit -m "feat: add idempotent diagnosis state machine"
 
 ### Task 7: Prometheus 与 Loki 受控只读客户端
 
+**Status:** 已完成。2026-07-20 按测试先行实现 Prometheus/Loki 受控证据客户端：调用方只能传入 service、environment、可选 traceId 和最长 30 分钟时间范围；所有 PromQL/LogQL 均来自 `QueryTemplateRegistry` 白名单并对标签值转义。客户端使用 `RestClient`，连接超时 1 秒、读取超时 3 秒，每类证据最多返回 50 条；正常空结果返回空列表，429、500、网络超时及 HTTP 200 但响应契约损坏均抛出带来源信息的 `EvidenceCollectionException`。WireMock 契约测试 10 个通过，Task 1–7 全量回归 49 个测试通过。
+
 **Files:**
+- Modify: `pom.xml`
+- Modify: `src/main/resources/application.yml`
 - Create: `src/main/java/com/opspilot/evidence/dto/EvidenceQuery.java`
 - Create: `src/main/java/com/opspilot/evidence/dto/EvidenceItem.java`
+- Create: `src/main/java/com/opspilot/evidence/exception/EvidenceCollectionException.java`
 - Create: `src/main/java/com/opspilot/evidence/service/PrometheusEvidenceClient.java`
 - Create: `src/main/java/com/opspilot/evidence/service/impl/PrometheusEvidenceClientImpl.java`
 - Create: `src/main/java/com/opspilot/evidence/service/LokiEvidenceClient.java`
@@ -361,28 +366,28 @@ git commit -m "feat: add idempotent diagnosis state machine"
 - Create: `src/main/java/com/opspilot/evidence/support/QueryTemplateRegistry.java`
 - Test: `src/test/java/com/opspilot/evidence/service/impl/EvidenceClientTest.java`
 
-- [ ] **Step 1: 写 WireMock 契约测试**
+- [x] **Step 1: 写 WireMock 契约测试**
 
 覆盖 Prometheus `/api/v1/query_range` 和 Loki `/loki/api/v1/query_range` 的成功、空结果、429、500 与超时；断言请求只能来自 `QueryTemplateRegistry`，时间范围最大 30 分钟，每类证据最多返回 50 条。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `mvn -B -Dtest=EvidenceClientTest test`
 
 Expected: FAIL。
 
-- [ ] **Step 3: 实现模板化查询**
+- [x] **Step 3: 实现模板化查询**
 
 注册 `http-latency-p95`、`http-error-rate`、`jvm-heap`、`db-pool-pending` 四个 PromQL 模板和 `service-error-logs`、`trace-logs` 两个 LogQL 模板。输入仅为 service、environment、traceId 和起止时间；使用 `RestClient`，连接超时 1 秒、读取超时 3 秒。
 
-- [ ] **Step 4: 运行测试并提交**
+- [x] **Step 4: 运行测试并提交**
 
 Run: `mvn -B -Dtest=EvidenceClientTest test`
 
-Expected: PASS。
+Actual: PASS，`Tests run: 10, Failures: 0, Errors: 0, Skipped: 0`。随后执行 `mvn -B test`，全量 `Tests run: 49, Failures: 0, Errors: 0, Skipped: 0`。
 
 ```powershell
-git add src/main/java/com/opspilot/evidence src/test/java/com/opspilot/evidence
+git add pom.xml docs src/main/java/com/opspilot/evidence src/main/resources/application.yml src/test/java/com/opspilot/evidence
 git commit -m "feat: collect guarded operational evidence"
 ```
 

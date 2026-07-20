@@ -34,3 +34,10 @@ management:
 
 server:
   shutdown: graceful
+
+opspilot:
+  evidence:
+    prometheus:
+      base-url: ${OPSPILOT_PROMETHEUS_URL:http://localhost:9090}
+    loki:
+      base-url: ${OPSPILOT_LOKI_URL:http://localhost:3100}
