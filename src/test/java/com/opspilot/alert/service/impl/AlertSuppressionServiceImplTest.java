@@ -5,36 +5,47 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.opspilot.alert.dto.AlertDecision;
 import com.opspilot.alert.dto.IncomingAlert;
 import com.opspilot.alert.support.AlertFingerprint;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.HashSet;
+import java.util.Properties;
+import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.connection.RedisPassword;
+import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
-@Testcontainers
 class AlertSuppressionServiceImplTest {
 
-    @Container
-    static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7-alpine")
-        .withExposedPorts(6379);
+    private static final long FIXED_EPOCH_SECOND = Instant.parse("2026-07-18T15:00:00Z").getEpochSecond();
 
     private LettuceConnectionFactory connectionFactory;
+    private StringRedisTemplate redisTemplate;
     private AlertSuppressionServiceImpl alertSuppressionService;
+    private final Set<String> testKeys = new HashSet<>();
+    private String testRunId;
 
     @BeforeEach
-    void setUp() {
-        connectionFactory = new LettuceConnectionFactory(REDIS.getHost(), REDIS.getMappedPort(6379));
+    void setUp() throws IOException {
+        RedisStandaloneConfiguration configuration = nativeRedisConfiguration();
+        connectionFactory = new LettuceConnectionFactory(configuration);
         connectionFactory.afterPropertiesSet();
         connectionFactory.start();
-        StringRedisTemplate redisTemplate = new StringRedisTemplate(connectionFactory);
+        redisTemplate = new StringRedisTemplate(connectionFactory);
         redisTemplate.afterPropertiesSet();
+        testRunId = UUID.randomUUID().toString();
+        testKeys.add("opspilot:alerts:rate:" + FIXED_EPOCH_SECOND);
+        redisTemplate.delete(testKeys);
         alertSuppressionService = new AlertSuppressionServiceImpl(
             redisTemplate,
             2,
@@ -45,7 +56,8 @@ class AlertSuppressionServiceImplTest {
 
     @AfterEach
     void tearDown() {
-        connectionFactory.getConnection().serverCommands().flushAll();
+        // 原生 Redis 可能承载开发数据，只删除本测试创建的精确 key，禁止 FLUSHALL。
+        redisTemplate.delete(testKeys);
         connectionFactory.destroy();
     }
 
@@ -70,6 +82,33 @@ class AlertSuppressionServiceImplTest {
     }
 
     private AlertFingerprint fingerprintFor(String service, String rule) {
-        return AlertFingerprint.from(IncomingAlert.sample(service, "prod", rule, java.util.Map.of("zone", "cn-a")));
+        AlertFingerprint fingerprint = AlertFingerprint.from(IncomingAlert.sample(
+            service + "-" + testRunId,
+            "prod",
+            rule,
+            java.util.Map.of("zone", "cn-a")
+        ));
+        testKeys.add("opspilot:alerts:fingerprint:" + fingerprint.value());
+        return fingerprint;
+    }
+
+    private RedisStandaloneConfiguration nativeRedisConfiguration() throws IOException {
+        Properties properties = new Properties();
+        Path envFile = Path.of(".env");
+        if (Files.exists(envFile)) {
+            try (InputStream input = Files.newInputStream(envFile)) {
+                properties.load(input);
+            }
+        }
+        String password = System.getenv("OPSPILOT_REDIS_PASSWORD");
+        if (password == null || password.isBlank()) {
+            password = properties.getProperty("OPSPILOT_REDIS_PASSWORD");
+        }
+        if (password == null || password.isBlank()) {
+            throw new IllegalStateException("原生 Redis 测试需要在 .env 配置 OPSPILOT_REDIS_PASSWORD");
+        }
+        RedisStandaloneConfiguration configuration = new RedisStandaloneConfiguration("192.168.25.129", 6379);
+        configuration.setPassword(RedisPassword.of(password));
+        return configuration;
     }
 }

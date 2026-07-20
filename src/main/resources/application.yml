@@ -52,3 +52,11 @@ opspilot:
       base-url: ${OPSPILOT_PROMETHEUS_URL:http://localhost:9090}
     loki:
       base-url: ${OPSPILOT_LOKI_URL:http://localhost:3100}
+
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto

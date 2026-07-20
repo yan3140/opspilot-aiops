@@ -8,9 +8,12 @@ import com.opspilot.alert.service.AlertIngestionService;
 import com.opspilot.alert.service.AlertSuppressionService;
 import com.opspilot.alert.support.AlertFingerprint;
 import com.opspilot.event.config.KafkaTopics;
+import com.opspilot.event.entity.OutboxEventEntity;
+import com.opspilot.event.repository.OutboxEventRepository;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.UUID;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -21,6 +24,7 @@ import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.context.annotation.Import;
+import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.kafka.KafkaContainer;
 
 @SpringBootTest
@@ -41,6 +45,9 @@ class InfrastructureTest {
 
     @Autowired
     private KafkaContainer kafkaContainer;
+
+    @Autowired
+    private OutboxEventRepository outboxEventRepository;
 
     @Test
     void connects_to_local_data_infrastructure_and_applies_baseline_schema() throws Exception {
@@ -190,7 +197,10 @@ class InfrastructureTest {
     @Test
     void recovers_alert_and_outbox_when_redis_is_duplicate_but_postgres_has_no_alert() {
         IncomingAlert alert = IncomingAlert.sample(
-            "payment-recovery", "prod", "DatabaseUnavailable", Map.of("zone", "cn-recovery")
+            "payment-recovery",
+            "prod",
+            "DatabaseUnavailable",
+            Map.of("case", UUID.randomUUID().toString())
         );
         AlertFingerprint fingerprint = AlertFingerprint.from(alert);
 
@@ -214,5 +224,41 @@ class InfrastructureTest {
             Integer.class,
             alertId
         )).isZero();
+    }
+
+    @Test
+    void mybatis_plus_explicitly_updates_duplicate_alert_and_inserts_occurrence() {
+        IncomingAlert alert = IncomingAlert.sample(
+            "payment-duplicate", "prod", "HighLatency", Map.of("case", UUID.randomUUID().toString())
+        );
+
+        Long alertId = alertIngestionService.ingest(alert).alertId();
+        alertIngestionService.ingest(alert);
+
+        assertThat(jdbcTemplate.queryForObject(
+            "select occurrence_count from alert where id = ?",
+            Long.class,
+            alertId
+        )).isEqualTo(2L);
+        assertThat(jdbcTemplate.queryForObject(
+            "select count(*) from alert_occurrence where alert_id = ?",
+            Integer.class,
+            alertId
+        )).isEqualTo(1);
+    }
+
+    @Test
+    @Transactional
+    void mybatis_xml_claims_unpublished_outbox_event_and_maps_jsonb() {
+        OutboxEventEntity event = OutboxEventEntity.alertAccepted(42L, "xml-mapper-checkout");
+        outboxEventRepository.insert(event);
+
+        assertThat(outboxEventRepository.claimUnpublished(100))
+            .filteredOn(candidate -> event.eventId().equals(candidate.eventId()))
+            .singleElement()
+            .satisfies(candidate -> {
+                assertThat(candidate.service()).isEqualTo("xml-mapper-checkout");
+                assertThat(candidate.publishedAt()).isNull();
+            });
     }
 }

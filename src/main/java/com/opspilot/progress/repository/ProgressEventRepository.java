@@ -1,9 +1,15 @@
 package com.opspilot.progress.repository;
 
 import com.opspilot.progress.entity.ProgressEventEntity;
-import org.springframework.data.jpa.repository.JpaRepository;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import org.apache.ibatis.annotations.Mapper;
 
-public interface ProgressEventRepository extends JpaRepository<ProgressEventEntity, Long> {
+@Mapper
+public interface ProgressEventRepository extends BaseMapper<ProgressEventEntity> {
 
-    long countByDiagnosisTaskId(Long diagnosisTaskId);
+    default long countByDiagnosisTaskId(Long diagnosisTaskId) {
+        return selectCount(new QueryWrapper<ProgressEventEntity>()
+            .eq("diagnosis_task_id", diagnosisTaskId));
+    }
 }

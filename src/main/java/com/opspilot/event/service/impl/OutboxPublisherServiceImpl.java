@@ -46,6 +46,8 @@ public class OutboxPublisherServiceImpl implements OutboxPublisherService {
                 kafkaTemplate.send(KafkaTopics.ALERT_ACCEPTED, event.service(), payload)
                     .get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 event.markPublished();
+                // MyBatis 没有 JPA 脏检查，收到 Kafka ACK 后必须显式持久化发布状态。
+                repository.updateById(event);
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 LOG.warn("Outbox 发布线程被中断，停止本批次，eventId={}", event.eventId());

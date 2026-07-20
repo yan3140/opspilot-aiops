@@ -1,35 +1,25 @@
 package com.opspilot.knowledge.entity;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
 
 /** 完整知识文档是去重与引用的根记录，向量分块通过 metadata 中的 documentId 关联它。 */
-@Entity
-@Table(name = "knowledge_document")
+@TableName("knowledge_document")
 public class KnowledgeDocumentEntity {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @TableId(type = IdType.AUTO)
     private Long id;
 
-    @Column(name = "source_uri", nullable = false, unique = true)
     private String sourceUri;
 
-    @Column(name = "content_hash", nullable = false, unique = true, length = 64)
     private String contentHash;
 
-    @Column(nullable = false)
     private String title;
 
-    @Column(nullable = false)
     private String content;
 
-    @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
     protected KnowledgeDocumentEntity() {

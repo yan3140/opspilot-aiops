@@ -1,13 +1,22 @@
 package com.opspilot.diagnosis.repository;
 
 import com.opspilot.diagnosis.entity.DiagnosisTaskEntity;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.data.jpa.repository.JpaRepository;
+import org.apache.ibatis.annotations.Mapper;
 
-public interface DiagnosisTaskRepository extends JpaRepository<DiagnosisTaskEntity, Long> {
+@Mapper
+public interface DiagnosisTaskRepository extends BaseMapper<DiagnosisTaskEntity> {
 
-    Optional<DiagnosisTaskEntity> findBySourceEventId(UUID sourceEventId);
+    default Optional<DiagnosisTaskEntity> selectBySourceEventId(UUID sourceEventId) {
+        return Optional.ofNullable(selectOne(
+            new QueryWrapper<DiagnosisTaskEntity>().eq("source_event_id", sourceEventId)
+        ));
+    }
 
-    long countBySourceEventId(UUID sourceEventId);
+    default long countBySourceEventId(UUID sourceEventId) {
+        return selectCount(new QueryWrapper<DiagnosisTaskEntity>().eq("source_event_id", sourceEventId));
+    }
 }

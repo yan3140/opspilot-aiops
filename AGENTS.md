@@ -16,6 +16,7 @@ OpsPilot 是一个用于学习与求职展示的高并发 AI 智能运维诊断�
 ## 2. 开发方式
 
 - 所有业务模块统一采用 Spring MVC 分层：`controller`（仅 HTTP 入口）、`service`（接口）、`service/impl`（具体业务实现）、`repository`、`entity`、`dto`、`exception`、`config` 与 `support`。没有 HTTP 入口的后台模块可省略 `controller`，但不得使用扁平包或把实现写在 `service` 接口目录。
+- 关系数据库访问统一采用 MyBatis/MyBatis-Plus：单表 CRUD 和简单条件查询使用 `BaseMapper` 与 Wrapper；多表关联、聚合、批量、动态报表或带数据库锁语义的复杂查询使用 Mapper XML。禁止重新引入 JPA、Hibernate 或 Spring Data JPA。Spring AI `VectorStore` 可继续直接访问 pgvector，它属于 AI 基础设施适配器，不作为业务 ORM。
 - 关键业务类、事务边界、状态/决策分支、缓存与消息语义必须写中文注释或 JavaDoc，说明“为什么这样做”和不可破坏的约束；不得用逐行重复代码含义的无效注释代替。
 - 严格按照实施计划中的 Task 1–14 推进，不跨过未满足的依赖。
 - 每个 Task 使用测试先行：先编写失败测试，确认失败原因正确，再实现最小代码并运行验证。

@@ -2,48 +2,42 @@ package com.opspilot.event.entity;
 
 import com.opspilot.event.config.KafkaTopics;
 import com.opspilot.event.dto.AlertAcceptedEvent;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.opspilot.shared.persistence.JsonbTypeHandler;
+import com.opspilot.shared.persistence.UuidTypeHandler;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 
 /** 与业务数据同事务保存的待投递事件；payload 保留 service 以作为 Kafka 分区键。 */
-@Entity
-@Table(name = "outbox_event")
+@TableName(value = "outbox_event", autoResultMap = true)
 public class OutboxEventEntity {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @TableId(type = IdType.AUTO)
     private Long id;
 
-    @Column(name = "event_id", nullable = false, unique = true)
+    @TableField(typeHandler = UuidTypeHandler.class)
     private UUID eventId;
 
-    @Column(name = "aggregate_type", nullable = false)
     private String aggregateType;
 
-    @Column(name = "aggregate_id", nullable = false)
     private Long aggregateId;
 
-    @Column(name = "event_type", nullable = false)
     private String eventType;
 
-    @JdbcTypeCode(SqlTypes.JSON)
-    @Column(nullable = false, columnDefinition = "jsonb")
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private Map<String, Object> payload;
 
-    @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
-    @Column(name = "published_at")
     private Instant publishedAt;
+
+    public Long id() {
+        return id;
+    }
 
     protected OutboxEventEntity() {
     }

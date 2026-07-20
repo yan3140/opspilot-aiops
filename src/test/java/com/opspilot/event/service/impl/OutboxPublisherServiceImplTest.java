@@ -48,6 +48,7 @@ class OutboxPublisherServiceImplTest {
         outboxPublisher.publishPending();
 
         verify(event).markPublished();
+        verify(outboxEventRepository).updateById(event);
         ArgumentCaptor<String> payloadCaptor = ArgumentCaptor.forClass(String.class);
         verify(kafkaTemplate).send(eq(KafkaTopics.ALERT_ACCEPTED), eq("checkout"), payloadCaptor.capture());
         assertThat(payloadCaptor.getValue())
@@ -67,6 +68,7 @@ class OutboxPublisherServiceImplTest {
         outboxPublisher.publishPending();
 
         verify(event, never()).markPublished();
+        verify(outboxEventRepository, never()).updateById(event);
     }
 
     @Test

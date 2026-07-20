@@ -1,23 +1,15 @@
 package com.opspilot.event.repository;
 
 import com.opspilot.event.entity.OutboxEventEntity;
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.util.List;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 
-public interface OutboxEventRepository extends JpaRepository<OutboxEventEntity, Long> {
+/** Outbox Mapper；普通写入使用 MyBatis-Plus，带行锁的领取查询由 XML 管理。 */
+@Mapper
+public interface OutboxEventRepository extends BaseMapper<OutboxEventEntity> {
 
     /** 多实例发布器用 SKIP LOCKED 并行领取，避免等待同一批事件。 */
-    @Query(
-        value = """
-            select * from outbox_event
-            where published_at is null
-            order by created_at
-            for update skip locked
-            limit :limit
-            """,
-        nativeQuery = true
-    )
     List<OutboxEventEntity> claimUnpublished(@Param("limit") int limit);
 }

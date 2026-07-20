@@ -51,11 +51,12 @@ public class AlertAcceptedConsumerServiceImpl implements AlertAcceptedConsumerSe
     @Transactional
     public void consume(AlertAcceptedEvent event) {
         validateSchema(event);
-        if (diagnosisTaskRepository.findBySourceEventId(event.eventId()).isPresent()) {
+        if (diagnosisTaskRepository.selectBySourceEventId(event.eventId()).isPresent()) {
             return;
         }
-        DiagnosisTaskEntity task = diagnosisTaskRepository.save(DiagnosisTaskEntity.pending(event));
-        progressEventRepository.save(ProgressEventEntity.diagnosisCreated(task));
+        DiagnosisTaskEntity task = DiagnosisTaskEntity.pending(event);
+        diagnosisTaskRepository.insert(task);
+        progressEventRepository.insert(ProgressEventEntity.diagnosisCreated(task));
     }
 
     private void validateSchema(AlertAcceptedEvent event) {

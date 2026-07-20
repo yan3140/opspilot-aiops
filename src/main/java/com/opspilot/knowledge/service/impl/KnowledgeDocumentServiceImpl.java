@@ -48,7 +48,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     }
 
     /**
-     * PgVectorStore 与 JPA 使用同一 DataSource，因此完整文档和向量分块共享事务。
+     * PgVectorStore 与 MyBatis-Plus 使用同一 DataSource，因此完整文档和向量分块共享事务。
      * 任一步抛异常都会回滚，避免只有原文或只有向量的半成品知识。
      */
     @Override
@@ -57,7 +57,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
         String filename = validateAndNormalizeFilename(file);
         byte[] bytes = readBytes(file);
         String contentHash = sha256(bytes);
-        return repository.findByContentHash(contentHash)
+        return repository.selectByContentHash(contentHash)
             .map(existing -> duplicateResult(existing, filename))
             .orElseGet(() -> importNew(filename, bytes, contentHash));
     }
@@ -65,12 +65,14 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     private KnowledgeDocumentImportResult importNew(String filename, byte[] bytes, String contentHash) {
         ParsedKnowledgeDocument parsed = parser.parse(filename, bytes);
         String sourceUri = "upload://" + contentHash + "/" + filename;
-        KnowledgeDocumentEntity document = repository.saveAndFlush(KnowledgeDocumentEntity.create(
+        KnowledgeDocumentEntity document = KnowledgeDocumentEntity.create(
             sourceUri,
             contentHash,
             parsed.title(),
             parsed.content()
-        ));
+        );
+        // INSERT 返回后数据库自增主键已回填，后续向量 metadata 可以立即引用 documentId。
+        repository.insert(document);
         List<Document> chunks = chunker.chunk(
             document.id(), parsed.title(), parsed.source(), parsed.content()
         );

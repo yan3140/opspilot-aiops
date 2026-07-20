@@ -1,47 +1,35 @@
 package com.opspilot.alert.entity;
 
 import com.opspilot.alert.dto.IncomingAlert;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.FetchType;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.JoinColumn;
-import jakarta.persistence.ManyToOne;
-import jakarta.persistence.Table;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.opspilot.shared.persistence.JsonbTypeHandler;
 import java.time.Instant;
 import java.util.Map;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 
-@Entity
-@Table(name = "alert_occurrence")
+/** 单次告警观测记录；只保存外键 id，避免 ORM 隐式关联和懒加载。 */
+@TableName(value = "alert_occurrence", autoResultMap = true)
 public class AlertOccurrenceEntity {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @TableId(type = IdType.AUTO)
     private Long id;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "alert_id", nullable = false)
-    private AlertEntity alert;
+    private Long alertId;
 
-    @Column(name = "observed_at", nullable = false)
     private Instant observedAt;
 
-    @JdbcTypeCode(SqlTypes.JSON)
-    @Column(nullable = false, columnDefinition = "jsonb")
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private Map<String, String> payload;
 
-    @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
     protected AlertOccurrenceEntity() {
     }
 
     public AlertOccurrenceEntity(AlertEntity alert, IncomingAlert incomingAlert) {
-        this.alert = alert;
+        this.alertId = alert.id();
         this.observedAt = Instant.now();
         this.payload = Map.copyOf(incomingAlert.labels());
         this.createdAt = observedAt;

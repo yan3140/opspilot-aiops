@@ -9,13 +9,16 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.opspilot.alert.dto.IncomingAlert;
 import com.opspilot.alert.entity.AlertEntity;
+import com.opspilot.alert.entity.AlertOccurrenceEntity;
 import com.opspilot.alert.repository.AlertOccurrenceRepository;
 import com.opspilot.alert.repository.AlertRepository;
 import com.opspilot.alert.support.AlertFingerprint;
 import com.opspilot.event.repository.OutboxEventRepository;
+import com.opspilot.event.entity.OutboxEventEntity;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class AlertPersistenceServiceImplTest {
 
@@ -31,15 +34,17 @@ class AlertPersistenceServiceImplTest {
     @Test
     void saves_an_accepted_alert_and_its_outbox_event_together() {
         IncomingAlert alert = incomingAlert();
-        AlertEntity savedAlert = mock(AlertEntity.class);
-        given(alertRepository.save(any(AlertEntity.class))).willReturn(savedAlert);
-        given(savedAlert.id()).willReturn(42L);
+        given(alertRepository.insert(any(AlertEntity.class))).willAnswer(invocation -> {
+            AlertEntity inserted = invocation.getArgument(0, AlertEntity.class);
+            ReflectionTestUtils.setField(inserted, "id", 42L);
+            return 1;
+        });
 
         assertThat(persistenceService.saveAccepted(AlertFingerprint.from(alert), alert).alertId())
             .isEqualTo(42L);
 
-        verify(alertRepository).save(any(AlertEntity.class));
-        verify(outboxRepository).save(any());
+        verify(alertRepository).insert(any(AlertEntity.class));
+        verify(outboxRepository).insert(any(OutboxEventEntity.class));
         verifyNoInteractions(occurrenceRepository);
     }
 
@@ -48,13 +53,14 @@ class AlertPersistenceServiceImplTest {
         IncomingAlert alert = incomingAlert();
         AlertFingerprint fingerprint = AlertFingerprint.from(alert);
         AlertEntity existingAlert = mock(AlertEntity.class);
-        given(alertRepository.findByFingerprint(fingerprint.value())).willReturn(Optional.of(existingAlert));
+        given(alertRepository.selectByFingerprint(fingerprint.value())).willReturn(Optional.of(existingAlert));
         given(existingAlert.id()).willReturn(42L);
 
         assertThat(persistenceService.recordDuplicateOrRecover(fingerprint, alert).alertId()).isEqualTo(42L);
 
         verify(existingAlert).recordDuplicate();
-        verify(occurrenceRepository).save(any());
+        verify(alertRepository).updateById(existingAlert);
+        verify(occurrenceRepository).insert(any(AlertOccurrenceEntity.class));
         verifyNoInteractions(outboxRepository);
     }
 
@@ -62,15 +68,17 @@ class AlertPersistenceServiceImplTest {
     void recreates_the_alert_and_outbox_when_redis_says_duplicate_but_the_database_is_empty() {
         IncomingAlert alert = incomingAlert();
         AlertFingerprint fingerprint = AlertFingerprint.from(alert);
-        AlertEntity savedAlert = mock(AlertEntity.class);
-        given(alertRepository.findByFingerprint(fingerprint.value())).willReturn(Optional.empty());
-        given(alertRepository.save(any(AlertEntity.class))).willReturn(savedAlert);
-        given(savedAlert.id()).willReturn(42L);
+        given(alertRepository.selectByFingerprint(fingerprint.value())).willReturn(Optional.empty());
+        given(alertRepository.insert(any(AlertEntity.class))).willAnswer(invocation -> {
+            AlertEntity inserted = invocation.getArgument(0, AlertEntity.class);
+            ReflectionTestUtils.setField(inserted, "id", 42L);
+            return 1;
+        });
 
         assertThat(persistenceService.recordDuplicateOrRecover(fingerprint, alert).alertId()).isEqualTo(42L);
 
-        verify(alertRepository).save(any(AlertEntity.class));
-        verify(outboxRepository).save(any());
+        verify(alertRepository).insert(any(AlertEntity.class));
+        verify(outboxRepository).insert(any(OutboxEventEntity.class));
         verifyNoInteractions(occurrenceRepository);
     }
 

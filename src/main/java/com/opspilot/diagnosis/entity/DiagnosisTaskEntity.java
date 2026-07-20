@@ -3,49 +3,36 @@ package com.opspilot.diagnosis.entity;
 import com.opspilot.diagnosis.dto.DiagnosisStatus;
 import com.opspilot.diagnosis.support.DiagnosisStateMachine;
 import com.opspilot.event.dto.AlertAcceptedEvent;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.opspilot.shared.persistence.UuidTypeHandler;
 import java.time.Instant;
 import java.util.UUID;
 
 /** 由一条告警事件创建的诊断任务；sourceEventId 是 Kafka 重投时的幂等键。 */
-@Entity
-@Table(name = "diagnosis_task")
+@TableName(value = "diagnosis_task", autoResultMap = true)
 public class DiagnosisTaskEntity {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @TableId(type = IdType.AUTO)
     private Long id;
 
-    @Column(name = "alert_id", nullable = false, unique = true)
     private Long alertId;
 
-    @Column(name = "source_event_id", nullable = false, unique = true)
+    @TableField(typeHandler = UuidTypeHandler.class)
     private UUID sourceEventId;
 
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 32)
     private DiagnosisStatus status;
 
-    @Column(name = "failure_reason")
     private String failureReason;
 
-    @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
-    @Column(name = "started_at")
     private Instant startedAt;
 
-    @Column(name = "completed_at")
     private Instant completedAt;
 
-    @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
     protected DiagnosisTaskEntity() {

@@ -47,20 +47,23 @@ public class AlertPersistenceServiceImpl implements AlertPersistenceService {
     @Override
     @Transactional
     public AlertIngestionResult recordDuplicateOrRecover(AlertFingerprint fingerprint, IncomingAlert alert) {
-        return alertRepository.findByFingerprint(fingerprint.value())
+        return alertRepository.selectByFingerprint(fingerprint.value())
             .map(existingAlert -> recordOccurrence(existingAlert, alert))
             .orElseGet(() -> saveAlertAndOutbox(fingerprint, alert));
     }
 
     private AlertIngestionResult saveAlertAndOutbox(AlertFingerprint fingerprint, IncomingAlert alert) {
-        AlertEntity savedAlert = alertRepository.save(new AlertEntity(fingerprint, alert));
-        outboxEventRepository.save(OutboxEventEntity.alertAccepted(savedAlert.id(), alert.service()));
+        AlertEntity savedAlert = new AlertEntity(fingerprint, alert);
+        alertRepository.insert(savedAlert);
+        outboxEventRepository.insert(OutboxEventEntity.alertAccepted(savedAlert.id(), alert.service()));
         return AlertIngestionResult.accepted(savedAlert.id());
     }
 
     private AlertIngestionResult recordOccurrence(AlertEntity existingAlert, IncomingAlert alert) {
         existingAlert.recordDuplicate();
-        alertOccurrenceRepository.save(new AlertOccurrenceEntity(existingAlert, alert));
+        // JPA 脏检查已移除，聚合计数必须显式更新；两条 SQL 仍受同一事务保护。
+        alertRepository.updateById(existingAlert);
+        alertOccurrenceRepository.insert(new AlertOccurrenceEntity(existingAlert, alert));
         return AlertIngestionResult.accepted(existingAlert.id());
     }
 }

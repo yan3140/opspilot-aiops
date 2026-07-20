@@ -1,19 +1,19 @@
 # Task 03：告警领域模型与稳定指纹
 
-> 完成范围：实现告警输入值对象、稳定 SHA-256 指纹、`alert` 表 JPA 映射与按指纹查询仓储。本阶段不接收 HTTP 请求、不访问 Redis、不写数据库、不投递 Kafka；这些动作留给后续 Task。
+> 完成范围：实现告警输入值对象、稳定 SHA-256 指纹、`alert` 表 MyBatis-Plus 映射与按指纹查询 Mapper。本阶段不接收 HTTP 请求、不访问 Redis、不写数据库、不投递 Kafka；这些动作留给后续 Task。2026-07-20 已从原 JPA 映射迁移为统一 MyBatis-Plus 技术栈。
 
 ## 1. 阶段目标
 
 同一故障会因 Pod 重建、实例变化或时间推进反复告警。若把每份原始 payload 都当成新告警，后续去重、诊断任务和 AI 调用都会重复。本阶段定义“什么算同一类告警”：服务、环境、规则和一组经过筛选的稳定标签共同决定业务身份。
 
-它处于链路最前方：Task 4 将把 Webhook 转成 `IncomingAlert` 并计算指纹，随后才会进行 Redis 去重、数据库写入和事件投递。输入为 `service`、`environment`、`rule`、`labels`；输出为 64 位 SHA-256 指纹及可对应 `alert` 表的 `AlertEntity`。依赖 Task 1 的 Spring/JPA 工程与 Task 2 创建的表结构。
+它处于链路最前方：Task 4 将把 Webhook 转成 `IncomingAlert` 并计算指纹，随后才会进行 Redis 去重、数据库写入和事件投递。输入为 `service`、`environment`、`rule`、`labels`；输出为 64 位 SHA-256 指纹及可对应 `alert` 表的 `AlertEntity`。依赖 Task 1 的 Spring/MyBatis-Plus 工程与 Task 2 创建的表结构。
 
 ## 2. 完成内容
 
 - [`IncomingAlert.java`](../../src/main/java/com/opspilot/alert/dto/IncomingAlert.java)：不可变告警输入；构造时用 `Map.copyOf` 固化标签快照。
 - [`AlertFingerprint.java`](../../src/main/java/com/opspilot/alert/support/AlertFingerprint.java)：保留 `cluster`、`namespace`、`zone`、`severity`，按键排序后对规范串进行 UTF-8 SHA-256。
 - [`AlertEntity.java`](../../src/main/java/com/opspilot/alert/entity/AlertEntity.java)：映射 `alert` 的指纹、业务维度、JSONB 标签和创建时间。
-- [`AlertRepository.java`](../../src/main/java/com/opspilot/alert/repository/AlertRepository.java)：提供 `findByFingerprint`。
+- [`AlertRepository.java`](../../src/main/java/com/opspilot/alert/repository/AlertRepository.java)：继承 `BaseMapper`，用 QueryWrapper 提供 `selectByFingerprint`。
 - [`AlertFingerprintTest.java`](../../src/test/java/com/opspilot/alert/support/AlertFingerprintTest.java)：验证顺序无关、稳定维度敏感、易变标签忽略。
 
 未做输入格式校验、Webhook DTO、Redis Lua、实体持久化或并发冲突处理。它们需要 Task 4 的接入协议和事务语义，提前实现只会制造临时接口。
@@ -43,7 +43,7 @@ flowchart LR
 
 `IncomingAlert`、`AlertFingerprint` 是“值是什么”的对象，而不是有可变生命周期的记录，因此使用 Java `record`。record 自动基于组件提供相等性，测试能直接比较两个指纹。`IncomingAlert` 的 `Map.copyOf` 是防御性复制：调用方后续改原 Map，不会改变已经接入的告警。
 
-`AlertEntity` 不使用 record，因为 JPA 管理实体生命周期、生成主键并需要受保护无参构造器。值对象和实体的区别，正是领域边界：前者描述输入/业务身份，后者描述持久化状态。
+`AlertEntity` 不使用 record，因为它有数据库回填的自增主键、重复次数和最后出现时间等可变生命周期；MyBatis 也需要实例化并回填字段。值对象和实体的区别在于：前者描述不可变业务身份，后者承载会被显式持久化的状态变化。
 
 ### 规范化与排序
 
@@ -61,9 +61,9 @@ Hash 只处理字节，不理解 Map 的语义。相同标签若按不同顺序�
 
 与 MD5 相比，SHA-256 是新系统更稳妥的通用摘要选择；与数据库自增 ID 相比，它可在落库前用于判断业务身份。
 
-### JPA、JSONB 与唯一性
+### MyBatis-Plus、JSONB 与唯一性
 
-[`AlertEntity.java`](../../src/main/java/com/opspilot/alert/entity/AlertEntity.java) 对应 [`V1__baseline.sql`](../../src/main/resources/db/migration/V1__baseline.sql) 的 `alert` 表。`@JdbcTypeCode(SqlTypes.JSON)` 将标签 Map 映射到 PostgreSQL `jsonb`，`fingerprint` 的 JPA 唯一声明与迁移中的 `UNIQUE` 约束一致。真正能处理多线程/多实例竞争的仍是数据库约束，不是 Java 注解或先查询再写。
+[`AlertEntity.java`](../../src/main/java/com/opspilot/alert/entity/AlertEntity.java) 用 `@TableName(autoResultMap = true)` 对应 [`V1__baseline.sql`](../../src/main/resources/db/migration/V1__baseline.sql) 的 `alert` 表；`JsonbTypeHandler` 在 Map 与 PostgreSQL `jsonb` 之间转换。MyBatis 注解不建表，`UNIQUE(fingerprint)` 只定义在 Flyway。真正处理多线程/多实例竞争的仍是数据库约束，不是 Wrapper 的先查询再写。
 
 ## 5. 关键代码讲解
 
@@ -109,7 +109,7 @@ RAG、模型调用、引用和幻觉控制不涉及。间接价值是未来不�
 
 5. 最终回归第一次在当前终端失败：先前 JDK 21 编译出的 class file version 为 65，但终端 `JAVA_HOME` 指向 JDK 17（只支持 version 61）。这是构建环境不一致而非代码失败。临时将本次 Maven 进程的 `JAVA_HOME` 和 `PATH` 指向 `C:\\Users\\Ellen\\.jdks\\dragonwell-21.0.10` 后，执行 clean rebuild 通过；没有修改系统级环境变量。
 
-最可能的后续问题：未排序导致偶发重复指纹（用不同 `LinkedHashMap` 顺序复现）；错误纳入 `pod` 导致告警暴增（比较仅 Pod 不同的输入）；JPA 与迁移不匹配（在 Task 4 的 PostgreSQL 集成测试做保存/查询验证）。
+最可能的后续问题：未排序导致偶发重复指纹（用不同 `LinkedHashMap` 顺序复现）；错误纳入 `pod` 导致告警暴增（比较仅 Pod 不同的输入）；MyBatis 字段/TypeHandler 与迁移不匹配（用真实 PostgreSQL 集成测试验证保存、查询和 JSONB 回读）。
 
 ## 9. 测试与验证
 
@@ -138,11 +138,11 @@ OpsPilot 第三阶段先解决告警身份：同一故障会因为 Pod 和时间
 2. 为什么先排序？SHA-256 对字节敏感；Map 遍历顺序不同会产生不同输入。
 3. 为什么白名单优于黑名单？未知新标签默认不改变身份，代价是要维护明确的聚合维度。
 4. SHA-256 能保证绝不重复吗？不能；它让碰撞极低，但并发最终由数据库唯一约束处理。
-5. 为什么 Entity 不用 record？JPA 实体有 ORM 生命周期、生成主键和无参构造器需求，和纯值对象不同。
+5. 为什么 Entity 不用 record？它需要回填数据库主键并显式修改重复计数/时间；纯值对象才适合不可变 record。
 
 追问：若必须按 `instance` 区分怎么办？把它作为受控稳定维度、补回归测试，并考虑新旧指纹迁移。两个请求同时插入怎么办？后续捕获唯一约束冲突并回查已有记录，不能只用“先查再插”。
 
-简历可写：设计基于稳定标签规范化的 SHA-256 告警业务指纹，并以 JPA/数据库唯一键支撑后续去重。不能写去重率、QPS、延迟、AI 节省量或生产可用性，均未实测。
+简历可写：设计基于稳定标签规范化的 SHA-256 告警业务指纹，并以 MyBatis-Plus Mapper/数据库唯一键支撑后续去重。不能写去重率、QPS、延迟、AI 节省量或生产可用性，均未实测。
 
 ## 11. 掌握检查
 

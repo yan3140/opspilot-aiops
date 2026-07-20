@@ -3,12 +3,14 @@ package com.opspilot.support;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
-import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.utility.DockerImageName;
 
-/** 为需要完整 Spring 上下文的测试统一提供隔离的 PostgreSQL、Redis 与 Kafka。 */
+/**
+ * 为完整 Spring 上下文测试提供隔离的 PostgreSQL 与 Kafka。
+ * Redis 按项目环境约定直接连接 Linux 原生实例，禁止在测试中额外创建 Redis 容器。
+ */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestInfrastructureConfiguration {
 
@@ -16,12 +18,6 @@ public class TestInfrastructureConfiguration {
     @ServiceConnection
     PostgreSQLContainer<?> postgresContainer() {
         return new PostgreSQLContainer<>("pgvector/pgvector:pg17");
-    }
-
-    @Bean
-    @ServiceConnection(name = "redis")
-    GenericContainer<?> redisContainer() {
-        return new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
     }
 
     @Bean

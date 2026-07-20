@@ -172,7 +172,7 @@ MVC 方面，event 是后台模块：service 接口声明能力，service/impl �
 
 ## 9. 测试与验证
 
-环境：Windows 宿主机；Alibaba Dragonwell 21.0.10；远端 CentOS Stream 9；Docker 29.3.0；Docker 可用内存约 1674MB；Testcontainers 2.0.2。镜像为 `pgvector/pgvector:pg17`、`redis:7-alpine`、`apache/kafka:4.0.0`。Docker API 通过测试期间的 SSH 临时隧道访问。
+环境：Windows 宿主机；Alibaba Dragonwell 21.0.10；远端 CentOS Stream 9；Docker 29.3.0；Docker 可用内存约 1674MB；Testcontainers 2.0.2。当前测试容器镜像为 `pgvector/pgvector:pg17`、`apache/kafka:4.0.0`；Redis 直连 Linux 原生实例。Docker API 通过测试期间的 SSH 临时隧道访问。
 
 实际命令与结果：
 

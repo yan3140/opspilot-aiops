@@ -217,7 +217,7 @@ MVC 结构符合项目约束：后台 evidence 模块没有 HTTP controller；`s
 
 定向测试环境：Windows 11、Alibaba Dragonwell 21.0.10、Maven 3.8.9、WireMock standalone 3.13.2。WireMock 使用随机本机端口，不依赖虚拟机基础设施。
 
-全量回归额外使用：远端 CentOS Stream 9、Docker 29.3.0、Testcontainers 2.0.2、`pgvector/pgvector:pg17`、`redis:7-alpine`、`apache/kafka:4.0.0`。Docker API 仅在测试期间通过 SSH 临时隧道访问。
+全量回归额外使用：远端 CentOS Stream 9、Docker 29.3.0、Testcontainers 2.0.2、`pgvector/pgvector:pg17`、`apache/kafka:4.0.0`；Redis 直连 Linux 原生实例。Docker API 仅在测试期间通过 SSH 临时隧道访问。
 
 主要 RED 证据：
 

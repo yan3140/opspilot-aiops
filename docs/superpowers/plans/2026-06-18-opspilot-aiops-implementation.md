@@ -44,6 +44,10 @@ opspilot-aiops/
 
 分层规则：所有业务模块使用统一 MVC 目录。HTTP 模块使用 `controller`、`service`、`service/impl`、`repository`、`entity`、`dto`、`exception`、`config`、`support`；后台模块可省略 `controller`，但 `service` 只能放接口，具体实现必须位于 `service/impl`。
 
+数据访问规则（2026-07-20 全局迁移后生效）：业务关系表统一采用 MyBatis/MyBatis-Plus，简单 CRUD/条件查询使用 `BaseMapper` 与 Wrapper，复杂关联、聚合、批量及锁查询使用 Mapper XML；禁止新增 JPA/Hibernate/Spring Data JPA。JSONB 与 UUID 统一使用共享 TypeHandler。Spring AI PgVectorStore 保留为向量基础设施适配器。Task 9–14 的新增持久化代码必须遵守此规则，并由 `PersistenceArchitectureTest` 防止回退。
+
+**全局持久化迁移记录（2026-07-20）：已完成。** 6 个业务 Repository 全部迁移为 MyBatis-Plus `BaseMapper`，6 个实体改为显式表映射；Outbox 的 `FOR UPDATE SKIP LOCKED` 移入 Mapper XML；新增 JSONB/UUID TypeHandler；ServiceImpl 中原先依赖脏检查的状态变化改为显式 `updateById`。数据库 schema 未改变，因此不新增 Flyway 版本。`mvn dependency:tree` 确认无 JPA/Hibernate 依赖；通过 SSH 隧道执行 Dragonwell JDK 21 `mvn clean test`，结果为 `Tests run: 66, Failures: 0, Errors: 0, Skipped: 0`，总耗时 2:12。迁移说明见 `docs/learning/refactor-mybatis-persistence.md`。
+
 ## 第一周：基础设施与可靠告警链路
 
 ### Task 1: 引导工程并验证指定版本
@@ -57,7 +61,7 @@ opspilot-aiops/
 
 - [x] **Step 1: 创建 Maven 工程描述**
 
-`pom.xml` 锁定 `java.version=21`、Spring Boot `4.0.0` 和 Spring AI BOM `2.0.0`。加入 Web MVC、Validation、Actuator、Data JPA、Data Redis、Kafka、Flyway、PostgreSQL、Spring AI OpenAI model、pgvector store、Tika document reader、Resilience4j、Micrometer tracing bridge OTel、OTLP exporter、Testcontainers、ArchUnit 和 Spring Boot Test。AI 组件使用 `spring-ai-starter-model-openai`、`spring-ai-starter-vector-store-pgvector` 与 `spring-ai-tika-document-reader`。
+`pom.xml` 锁定 `java.version=21`、Spring Boot `4.0.0` 和 Spring AI BOM `2.0.0`。加入 Web MVC、Validation、Actuator、MyBatis-Plus Spring Boot 4 Starter、Data Redis、Kafka、Flyway、PostgreSQL、Spring AI OpenAI model、pgvector store、Tika document reader、Resilience4j、Micrometer tracing bridge OTel、OTLP exporter、Testcontainers、ArchUnit 和 Spring Boot Test。AI 组件使用 `spring-ai-starter-model-openai`、`spring-ai-starter-vector-store-pgvector` 与 `spring-ai-tika-document-reader`。2026-07-20 移除原 Data JPA 依赖并统一迁移至 MyBatis-Plus 3.5.17。
 
 - [x] **Step 2: 验证依赖能够解析**
 
@@ -118,7 +122,7 @@ git commit -m "build: bootstrap OpsPilot application"
 
 ### Task 2: 本地基础设施与数据库迁移
 
-**Status:** 已完成（用户调整后的范围）。2026-07-13 已验证 Docker Engine 29.3.0，并通过仅绑定虚拟机 loopback 的 Docker API 和 SSH 隧道让 Testcontainers 连接远程 daemon；宿主机本地代理经 SSH 反向隧道成功用于镜像拉取。用户明确要求复用 Linux 原生 Redis，因此 Compose 只常驻 PostgreSQL 与 Kafka，`application-local.yml` 指向既有 `6379`，并通过 `OPSPILOT_REDIS_PASSWORD` 接收认证信息；Testcontainers Redis 已验证。2026-07-13 更正 Redis 凭据后，认证 `PING` 返回 `PONG`，并已迁移至被 Git 忽略的根目录 `.env`；受版本控制的 profile 不含密码。2026-07-16 在首次向虚拟机真实数据库执行 Flyway 前，按“全面、关联、小巧、精致、解耦”复审 V1：保留 9 张核心业务表，补齐 `knowledge_chunk`、中文表/字段注释、事件幂等字段和必要索引；该修订已由 Testcontainers 验证。
+**Status:** 已完成（用户调整后的范围）。2026-07-13 已验证 Docker Engine 29.3.0，并通过仅绑定虚拟机 loopback 的 Docker API 和 SSH 隧道让 Testcontainers 连接远程 daemon；宿主机本地代理经 SSH 反向隧道成功用于镜像拉取。用户明确要求复用 Linux 原生 Redis，因此 Compose 只常驻 PostgreSQL 与 Kafka，`application-local.yml` 指向既有 `6379`，并通过 `OPSPILOT_REDIS_PASSWORD` 接收认证信息。2026-07-13 更正 Redis 凭据后，原生 Redis 认证 `PING` 返回 `PONG`，凭据已迁移至被 Git 忽略的根目录 `.env`；受版本控制的 profile 不含密码。2026-07-20 又清理了测试代码中残留的 Redis Testcontainer，测试只删除自己的精确 key，禁止对原生实例执行 `FLUSHALL`。2026-07-16 在首次向虚拟机真实数据库执行 Flyway 前，按“全面、关联、小巧、精致、解耦”复审 V1：保留 9 张核心业务表，补齐 `knowledge_chunk`、中文表/字段注释、事件幂等字段和必要索引；该修订已由 Testcontainers 验证。
 
 **Files:**
 - Create: `compose.yaml`
@@ -129,7 +133,7 @@ git commit -m "build: bootstrap OpsPilot application"
 
 - [x] **Step 1: 写基础设施连通性测试**
 
-使用 `@ServiceConnection` 启动 `pgvector/pgvector:pg17`、`redis:7-alpine` 和 `apache/kafka:4.0.0` Testcontainers；测试执行 `SELECT 1`、Redis `PING`，并创建后删除 Kafka topic `infrastructure-test`。
+使用 `@ServiceConnection` 启动 `pgvector/pgvector:pg17` 和 `apache/kafka:4.0.0` Testcontainers；Redis 直接连接 Linux 原生实例。测试执行 `SELECT 1`、原生 Redis `PING`，并创建后删除 Kafka topic `infrastructure-test`。
 
 - [x] **Step 2: 运行测试确认失败**
 
@@ -285,11 +289,11 @@ Actual: FAIL，Outbox entity/repository/publisher 类型尚不存在，编译失
 
 - [x] **Step 3: 实现发布器**
 
-`AlertIngestionServiceImpl` 每个请求只执行一次 Redis 决策，PostgreSQL 动作由独立 `AlertPersistenceServiceImpl` 在新事务中完成；连接异常、死锁等瞬时故障按 100ms、300ms 退避最多共尝试 3 次，非瞬时异常不重试。Redis 返回 `DUPLICATE` 但数据库无主告警时，恢复创建 alert 与 Outbox。首次告警与 Outbox 在同一事务写入；`OutboxPublisherServiceImpl` 每 500ms 用 `FOR UPDATE SKIP LOCKED` 领取最多 100 条未发布事件，调用 `KafkaTemplate.send(...).get(3, SECONDS)`，成功后写入 `published_at`；topic 为 `alert.accepted.v1`，默认 6 分区、复制因子在本地为 1。事件以 `service` 为 key，并携带唯一 `eventId` 和 `alertId`。
+`AlertIngestionServiceImpl` 每个请求只执行一次 Redis 决策，PostgreSQL 动作由独立 `AlertPersistenceServiceImpl` 在新事务中完成；连接异常、死锁等瞬时故障按 100ms、300ms 退避最多共尝试 3 次，非瞬时异常不重试。Redis 返回 `DUPLICATE` 但数据库无主告警时，恢复创建 alert 与 Outbox。首次告警与 Outbox 通过 MyBatis-Plus `insert` 在同一事务写入；重复告警显式 `updateById` 并插入 occurrence。`OutboxPublisherServiceImpl` 每 500ms 调用 MyBatis XML 中的 `FOR UPDATE SKIP LOCKED`，领取最多 100 条未发布事件，调用 `KafkaTemplate.send(...).get(3, SECONDS)`，成功后显式 `updateById` 写入 `published_at`；topic 为 `alert.accepted.v1`，默认 6 分区、复制因子在本地为 1。事件以 `service` 为 key，并携带唯一 `eventId` 和 `alertId`。
 
 - [x] **Step 4: 运行测试并提交**
 
-Run: `mvn -B test`（通过 SSH 临时隧道连接虚拟机 Docker，Testcontainers 使用隔离 PostgreSQL/Redis/Kafka）
+Run: `mvn -B test`（通过 SSH 临时隧道连接虚拟机 Docker，Testcontainers 使用隔离 PostgreSQL/Kafka，Redis 连接 Linux 原生实例）
 
 Actual: PASS，最终 `Tests run: 30, Failures: 0, Errors: 0, Skipped: 0`，总耗时 20.633 秒。集成断言包含真实 alert/outbox 同库提交、Redis 已判重但 PostgreSQL 无记录时的恢复，以及 `alert.accepted.v1` 主题 6 分区。
 

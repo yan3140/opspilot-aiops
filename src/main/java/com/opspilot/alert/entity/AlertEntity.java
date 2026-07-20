@@ -2,48 +2,36 @@ package com.opspilot.alert.entity;
 
 import com.opspilot.alert.dto.IncomingAlert;
 import com.opspilot.alert.support.AlertFingerprint;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.opspilot.shared.persistence.JsonbTypeHandler;
 import java.time.Instant;
 import java.util.Map;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 
-@Entity
-@Table(name = "alert")
+/** 告警聚合持久化对象；简单 CRUD 由 MyBatis-Plus 根据表映射生成。 */
+@TableName(value = "alert", autoResultMap = true)
 public class AlertEntity {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @TableId(type = IdType.AUTO)
     private Long id;
 
-    @Column(nullable = false, unique = true, length = 64)
     private String fingerprint;
 
-    @Column(nullable = false, length = 128)
     private String service;
 
-    @Column(nullable = false, length = 64)
     private String environment;
 
-    @Column(name = "rule_name", nullable = false, length = 256)
     private String ruleName;
 
-    @JdbcTypeCode(SqlTypes.JSON)
-    @Column(nullable = false, columnDefinition = "jsonb")
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private Map<String, String> labels;
 
-    @Column(name = "occurrence_count", nullable = false)
     private long occurrenceCount;
 
-    @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
-    @Column(name = "last_seen_at", nullable = false)
     private Instant lastSeenAt;
 
     protected AlertEntity() {

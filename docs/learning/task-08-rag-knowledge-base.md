@@ -48,11 +48,11 @@ Task 6 已能可靠创建诊断任务，Task 7 已能采集指标和日志事实
 4. 请求线程读取字节并计算 SHA-256；按 `content_hash` 查询 `knowledge_document`。
 5. 若已存在，直接返回旧文档 ID，不调用解析器、切块器和 Embedding API。
 6. 若是新文档，Markdown 用严格 UTF-8 解码并提取首个一级标题；PDF 先验证 `%PDF-` 文件头，再由 `TikaDocumentReader` 提取正文。
-7. 保存完整文档并 `flush`，取得数据库 `documentId`。
+7. 用 MyBatis-Plus `insert` 保存完整文档；PostgreSQL 自增主键立即回填为 `documentId`。
 8. `KnowledgeChunker` 按 Markdown 标题形成章节，在章节内部以 700 字符上限、100 字符重叠切块；PDF 无 Markdown 标题时以文档标题作为章节。
 9. 每块正文前加章节标题，并附加五个引用 metadata；`documentId:chunkIndex` 生成稳定 UUID。
 10. `VectorStore.add` 调用 EmbeddingModel 取得 1536 维向量，再由 PgVectorStore 写入 `knowledge_chunk`。这里可能发生模型网络调用；测试使用本地确定性模型，不发生外网调用。
-11. JPA 和 PgVectorStore 使用同一 DataSource，方法正常返回时事务提交；异常则回滚完整文档和分块。
+11. MyBatis-Plus 和 PgVectorStore 使用同一 DataSource/事务管理器，方法正常返回时事务提交；异常则回滚完整文档和分块。
 12. Controller 返回统一 JSON。
 
 检索时，`KnowledgeRetrieverImpl` 创建 `SearchRequest(query, topK=5, threshold=0.72)`；PgVectorStore 调用 EmbeddingModel 向量化 query，使用余弦距离查询 HNSW 索引并映射 `Document`。Service 再次执行分数过滤、最多五条限制和 metadata 到 `KnowledgeCitation` 的转换。没有结果就返回 `List.of()`。
@@ -124,7 +124,7 @@ EmbeddingModel 把文本映射为 1536 维浮点向量；语义越接近，向�
 
 业务层只依赖 Spring AI `VectorStore.add/similaritySearch`，不拼接 pgvector SQL，也不直接调用 EmbeddingModel。这样检索策略与存储实现解耦，单元测试可以 mock VectorStore，实际环境使用 PgVectorStore。
 
-解耦不是“实现可随意替换且语义完全相同”。本阶段事务原子性依赖 PgVectorStore 与 JPA 共享 PostgreSQL DataSource；若换成外部向量 SaaS，本地事务无法覆盖远端写入，需要 outbox、补偿或异步索引状态。
+解耦不是“实现可随意替换且语义完全相同”。本阶段事务原子性依赖 PgVectorStore 与 MyBatis-Plus 共享 PostgreSQL DataSource；若换成外部向量 SaaS，本地事务无法覆盖远端写入，需要 outbox、补偿或异步索引状态。
 
 ### 4.6 SHA-256 内容去重
 
@@ -211,7 +211,7 @@ V2 会重建旧 `knowledge_chunk`，并在发现已有行时主动中止。原�
 
 - **并发**：解析、切块和 Embedding 都在请求线程同步进行；10MB 限制约束单请求内存，但高并发上传仍可能占满 HTTP 线程、数据库连接或模型配额。尚无限流和异步队列。
 - **幂等**：SHA-256 快速查重与唯一索引防止持久化重复；稳定 chunk UUID 防止同一 documentId/index 随机重复。并发首次上传的友好响应尚未完全处理。
-- **一致性**：当前 PgVectorStore 与 JPA 共用 PostgreSQL，导入方法事务回滚可覆盖两表。替换外部 VectorStore 后该保证失效。
+- **一致性**：当前 PgVectorStore 与 MyBatis-Plus 共用 PostgreSQL DataSource 和 Spring JDBC 事务，导入方法回滚可覆盖两表。替换外部 VectorStore 后该保证失效。
 - **索引**：HNSW 改善近似查询扩展性，但没有基准数据，不能声称检索延迟或 QPS。
 - **超时/重试**：本阶段没有自定义 Embedding 超时、重试、熔断和批量背压。模型失败会让事务回滚；Task 9 的诊断检索需负责降级，但导入侧仍应在未来增加异步任务和有限重试。
 - **安全**：扩展名、UTF-8、PDF 签名、大小都被校验；尚无恶意 PDF 沙箱、压缩炸弹防护、病毒扫描、租户权限和内容审核。
@@ -221,7 +221,7 @@ V2 会重建旧 `knowledge_chunk`，并在发现已有行时主动中止。原�
 ## 8. 问题与排查过程
 
 1. **核心 RED**：`KnowledgeChunkerTest/KnowledgeRetrieverTest` 首次编译产生 16 个错误，缺少 Chunker、Retriever 和 Citation；实现最小契约后 4/4 转绿。
-2. **纵向入口 RED**：Parser、Service、Controller 三组测试首次产生 33 个缺失类型编译错误；补 MVC 分层、Tika、JPA 和统一响应后 6/6 转绿。
+2. **纵向入口 RED**：Parser、Service、Controller 三组测试首次产生 33 个缺失类型编译错误；补 MVC 分层、Tika、当时的数据访问实现和统一响应后 6/6 转绿。2026-07-20 数据访问层已迁移为 MyBatis-Plus，外部行为保持不变。
 3. **条件装配时序错误**：基础设施测试启动时报 `KnowledgeController` 找不到 `KnowledgeDocumentService`。`@ConditionalOnBean` 放在扫描组件上受注册时序影响，改为三个组件统一使用显式 `spring.ai.vectorstore.type=pgvector` 条件，默认配置恢复启动。
 4. **旧表不符合 VectorStore**：迁移测试显示 `knowledge_chunk.id=bigint` 且没有 `metadata`，而 PgVectorStore 写入需要 UUID、content、metadata、embedding。新增 V2，测试先精确失败在 id 类型，再在真实 pgvector 容器转绿。
 5. **避免迁移误删数据**：修改真实结构前，通过 SSH 只读确认现有虚拟机 `knowledge_chunk` 为 0 行；V2 仍增加非空保护，任何有数据环境都会中止并要求专门迁移。
@@ -232,7 +232,7 @@ V2 会重建旧 `knowledge_chunk`，并在发现已有行时主动中止。原�
 
 ## 9. 测试与验证
 
-环境：Windows 宿主机、Alibaba Dragonwell 21.0.10、Maven 3.8.9；远端 CentOS Stream 9、Docker 29.3.0、可用内存约 1674MB；Testcontainers 2.0.2；`pgvector/pgvector:pg17`、`redis:7-alpine`、`apache/kafka:4.0.0`。Docker API 只在测试期间通过 SSH 本地端口隧道访问。
+环境：Windows 宿主机、Alibaba Dragonwell 21.0.10、Maven 3.8.9；远端 CentOS Stream 9、Docker 29.3.0、可用内存约 1674MB；Testcontainers 2.0.2；当前容器镜像为 `pgvector/pgvector:pg17`、`apache/kafka:4.0.0`，Redis 直连 Linux 原生实例。Docker API 只在测试期间通过 SSH 本地端口隧道访问。
 
 主要 RED 证据：
 

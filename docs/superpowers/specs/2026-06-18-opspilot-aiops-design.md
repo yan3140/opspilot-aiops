@@ -13,6 +13,7 @@ OpsPilot 是一个基于 Spring Boot 4、Java 21 和 Spring AI 2 的高并发 AI
 - 采用模块化单体，优先保证业务闭环和交付质量。
 - 模块通过明确接口和领域事件协作，为后续拆分服务保留边界。
 - 所有业务模块统一使用 Spring MVC 分层：`controller`、`service` 接口、`service/impl` 实现、`repository`、`entity`、`dto`、`exception`、`config`、`support`；无 HTTP 入口的后台模块可省略 `controller`。
+- 关系数据库统一使用 MyBatis/MyBatis-Plus：单表 CRUD、主键查询和简单条件查询使用 MyBatis-Plus `BaseMapper`/Wrapper；关联、聚合、批量和带锁语义的复杂 SQL 使用 MyBatis XML。项目不混用 JPA/Hibernate。Spring AI PgVectorStore 作为向量基础设施适配器保留，不承担业务关系表 ORM。
 - 关键业务类、事务边界、状态决策、缓存和消息语义使用中文注释说明约束，避免只有字面翻译的无效注释。
 - Agent 仅执行只读诊断工具，不自动重启、扩容或执行 Shell。
 - AI 结论必须关联实际指标、日志或知识库出处；证据不足时明确说明。
@@ -72,6 +73,14 @@ flowchart LR
 7. 诊断引擎查询指标和日志，检索相关运行手册，将压缩后的证据交给模型推理。
 8. 每个阶段持久化进度事件并通过 SSE 推送。
 9. 最终结果以结构化格式保存，包括根因候选、证据、置信度、处置步骤和引用来源。
+
+### 4.1 数据访问约束
+
+- `entity` 只表达表字段与必要的状态行为，通过 `@TableName`、`@TableId`、`@TableField` 完成显式映射，不建立 ORM 对象关联；外键使用 `Long`/`UUID` 字段表达。
+- `repository` 是 MVC 的数据访问层，同时也是 MyBatis Mapper；简单查询可以在接口默认方法中组合 Wrapper，复杂 SQL 必须放在 `src/main/resources/mapper/**` 并写清锁和事务语义。
+- PostgreSQL `jsonb`、`uuid` 使用共享 TypeHandler，避免每个模块重复序列化逻辑。
+- MyBatis 没有脏检查：领域对象发生持久化状态变化后，ServiceImpl 必须显式调用 `updateById` 或 Mapper 更新语句；事务边界仍由 Spring `@Transactional` 管理。
+- Flyway SQL 是库表结构、唯一约束、外键和中文注释的唯一事实来源，MyBatis 注解不负责建表。
 
 ## 5. 高并发与一致性策略
 

@@ -48,10 +48,6 @@ class KnowledgeDocumentServiceImplTest {
         byte[] bytes = "# 手册\n检查连接池".getBytes(StandardCharsets.UTF_8);
         MockMultipartFile file = new MockMultipartFile("file", "runbook.md", "text/markdown", bytes);
         ParsedKnowledgeDocument parsed = new ParsedKnowledgeDocument("手册", "runbook.md", "# 手册\n检查连接池");
-        KnowledgeDocumentEntity saved = KnowledgeDocumentEntity.create(
-            "upload://hash/runbook.md", "hash", parsed.title(), parsed.content()
-        );
-        ReflectionTestUtils.setField(saved, "id", 11L);
         Document chunk = Document.builder()
             .id("40b69b2a-18a8-36ab-9627-8ba01a3391d7")
             .text("手册\n检查连接池")
@@ -63,9 +59,13 @@ class KnowledgeDocumentServiceImplTest {
                 "chunkIndex", 0
             ))
             .build();
-        when(repository.findByContentHash(anyString())).thenReturn(Optional.empty());
+        when(repository.selectByContentHash(anyString())).thenReturn(Optional.empty());
         when(parser.parse("runbook.md", bytes)).thenReturn(parsed);
-        when(repository.saveAndFlush(any(KnowledgeDocumentEntity.class))).thenReturn(saved);
+        when(repository.insert(any(KnowledgeDocumentEntity.class))).thenAnswer(invocation -> {
+            KnowledgeDocumentEntity inserted = invocation.getArgument(0, KnowledgeDocumentEntity.class);
+            ReflectionTestUtils.setField(inserted, "id", 11L);
+            return 1;
+        });
         when(chunker.chunk(11L, parsed.title(), parsed.source(), parsed.content())).thenReturn(List.of(chunk));
         KnowledgeDocumentServiceImpl service = service();
 
@@ -83,7 +83,7 @@ class KnowledgeDocumentServiceImplTest {
             "upload://hash/original.md", "hash", "原手册", "same content"
         );
         ReflectionTestUtils.setField(existing, "id", 9L);
-        when(repository.findByContentHash(anyString())).thenReturn(Optional.of(existing));
+        when(repository.selectByContentHash(anyString())).thenReturn(Optional.of(existing));
 
         KnowledgeDocumentImportResult result = service().importDocument(file);
 

@@ -95,7 +95,7 @@ sequenceDiagram
 
 Kafka 与 Task 5 Outbox 都选择“宁可重复，不可静默丢失”。ACK 后、Outbox 标记前崩溃会重复发布；数据库提交后、消费者 offset 提交前崩溃会重复消费。`eventId` 是一次业务事件的稳定身份，`diagnosis_task.source_event_id` 的唯一约束把多次传输收敛为一次业务生效。
 
-代码先查 `findBySourceEventId`，这是正常重放的快速路径；数据库唯一约束才是并发竞争的最终正确性保障。只做“先查再插”并不能从理论上消除并发窗口，因为两个事务可能同时查不到。
+代码先用 MyBatis-Plus Wrapper 执行 `selectBySourceEventId`，这是正常重放的快速路径；数据库唯一约束才是并发竞争的最终正确性保障。只做“先查再插”并不能从理论上消除并发窗口，因为两个事务可能同时查不到。
 
 ### 4.2 显式有限状态机
 
@@ -144,11 +144,12 @@ if (!ALLOWED_TRANSITIONS.getOrDefault(current, Set.of()).contains(target)) {
 消费者的幂等事务只做三件事：校验、查重、写 task/progress。它不在事务中调用 Prometheus、Loki 或模型，避免慢网络调用长期占用数据库连接和锁。
 
 ```java
-if (diagnosisTaskRepository.findBySourceEventId(event.eventId()).isPresent()) {
+if (diagnosisTaskRepository.selectBySourceEventId(event.eventId()).isPresent()) {
     return;
 }
-DiagnosisTaskEntity task = diagnosisTaskRepository.save(DiagnosisTaskEntity.pending(event));
-progressEventRepository.save(ProgressEventEntity.diagnosisCreated(task));
+DiagnosisTaskEntity task = DiagnosisTaskEntity.pending(event);
+diagnosisTaskRepository.insert(task);
+progressEventRepository.insert(ProgressEventEntity.diagnosisCreated(task));
 ```
 
 错误处理配置明确区分不可恢复错误：
@@ -201,7 +202,7 @@ MVC 结构方面，diagnosis 是后台模块，暂时没有 HTTP controller。`s
 
 ## 9. 测试与验证
 
-测试环境：Windows 宿主机，Alibaba Dragonwell 21.0.10；远端 CentOS Stream 9、Docker Engine 29.3.0，可用内存约 1674MB；Testcontainers 2.0.2；镜像为 `pgvector/pgvector:pg17`、`redis:7-alpine`、`apache/kafka:4.0.0`。测试期间通过 SSH 临时隧道访问虚拟机 Docker API，结束后关闭。
+测试环境：Windows 宿主机，Alibaba Dragonwell 21.0.10；远端 CentOS Stream 9、Docker Engine 29.3.0，可用内存约 1674MB；Testcontainers 2.0.2；当前容器镜像为 `pgvector/pgvector:pg17`、`apache/kafka:4.0.0`，Redis 直连 Linux 原生实例。测试期间通过 SSH 临时隧道访问虚拟机 Docker API，结束后关闭。
 
 主要 RED 证据：
 

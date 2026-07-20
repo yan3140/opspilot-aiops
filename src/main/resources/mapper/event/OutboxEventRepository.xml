@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+    PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+    "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.opspilot.event.repository.OutboxEventRepository">
+
+    <resultMap id="outboxEventResultMap" type="com.opspilot.event.entity.OutboxEventEntity">
+        <id property="id" column="id"/>
+        <result property="eventId" column="event_id"
+                typeHandler="com.opspilot.shared.persistence.UuidTypeHandler"/>
+        <result property="aggregateType" column="aggregate_type"/>
+        <result property="aggregateId" column="aggregate_id"/>
+        <result property="eventType" column="event_type"/>
+        <result property="payload" column="payload"
+                typeHandler="com.opspilot.shared.persistence.JsonbTypeHandler"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="publishedAt" column="published_at"/>
+    </resultMap>
+
+    <!-- 这是带 PostgreSQL 锁语义的复杂查询，显式 SQL 比 Wrapper 更易审查并可防止语义退化。 -->
+    <select id="claimUnpublished" resultMap="outboxEventResultMap">
+        SELECT id,
+               event_id,
+               aggregate_type,
+               aggregate_id,
+               event_type,
+               payload,
+               created_at,
+               published_at
+        FROM outbox_event
+        WHERE published_at IS NULL
+        ORDER BY created_at
+        FOR UPDATE SKIP LOCKED
+        LIMIT #{limit}
+    </select>
+</mapper>

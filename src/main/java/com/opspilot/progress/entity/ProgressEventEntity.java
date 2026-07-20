@@ -1,40 +1,30 @@
 package com.opspilot.progress.entity;
 
 import com.opspilot.diagnosis.entity.DiagnosisTaskEntity;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.opspilot.shared.persistence.JsonbTypeHandler;
 import java.time.Instant;
 import java.util.Map;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 
 /** 持久化的诊断进度；Task 10 将基于序号提供 SSE 断线续传。 */
-@Entity
-@Table(name = "progress_event")
+@TableName(value = "progress_event", autoResultMap = true)
 public class ProgressEventEntity {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @TableId(type = IdType.AUTO)
     private Long id;
 
-    @Column(name = "diagnosis_task_id", nullable = false)
     private Long diagnosisTaskId;
 
-    @Column(name = "sequence_number", nullable = false)
     private Long sequenceNumber;
 
-    @Column(name = "event_type", nullable = false, length = 64)
     private String eventType;
 
-    @JdbcTypeCode(SqlTypes.JSON)
-    @Column(nullable = false, columnDefinition = "jsonb")
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private Map<String, Object> payload;
 
-    @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
     protected ProgressEventEntity() {

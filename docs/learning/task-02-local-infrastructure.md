@@ -1,6 +1,6 @@
 # Task 02：本地基础设施与数据库迁移
 
-> 完成范围：PostgreSQL/pgvector 与 Kafka 运行在 CentOS 虚拟机 Docker 中；Redis 复用该 Linux 上已有的原生服务，不创建第二个 Redis 容器。`InfrastructureTest` 仍会在测试生命周期中启动隔离 Redis，避免测试依赖既有实例的数据和认证状态。
+> 完成范围：PostgreSQL/pgvector 与 Kafka 运行在 CentOS 虚拟机 Docker 中；Redis 复用该 Linux 上已有的原生服务，Compose 和测试均不创建第二个 Redis 容器。Redis 测试使用随机 key，并只做精确清理。
 
 ## 1. 阶段目标
 
@@ -14,19 +14,19 @@
 - `.env.example`：提供 PostgreSQL、Kafka 广播地址和 Redis 密码环境变量模板；不含真实密码。
 - `application-local.yml`：默认连接虚拟机 `192.168.25.129` 的 PostgreSQL、Kafka 和已有 Redis `6379`，Redis 密码仅从 `OPSPILOT_REDIS_PASSWORD` 读取。
 - `V1__baseline.sql`：启用 `vector`，创建九张核心表；`knowledge_chunk` 承担分块向量检索，所有表和字段均使用中文注释。
-- `InfrastructureTest`：通过 `@ServiceConnection` 启动 pgvector、Redis、Kafka，验证 SQL、Redis `PING`、Kafka topic 创建/删除、九张表及全部表/字段注释。
+- `InfrastructureTest`：通过 `@ServiceConnection` 启动 pgvector、Kafka，直连原生 Redis 验证 `PING`，并检查 SQL、Kafka topic 创建/删除、九张表及全部表/字段注释。
 - `pom.xml`：加入 `flyway-database-postgresql`，使 Flyway 11 能识别 PostgreSQL 17。
 
-虚拟机已有 Redis 返回 `NOAUTH`，因此只确认其网络可达与认证需求；未读取、输出或提交 Redis 密码，也没有宣称它的认证 PING 已验证。
+虚拟机已有 Redis 启用认证，密码只保存在被 Git 忽略的 `.env`；修正凭据后 Spring 与 `redis-cli` 的认证 `PING` 均已验证为 `PONG`，密码未被输出或提交。
 
 ## 3. 执行流程
 
 1. Maven 启动 `InfrastructureTest`。
 2. Testcontainers 通过临时 SSH 隧道访问虚拟机 loopback Docker API。
-3. Docker 创建 pgvector、Redis、Kafka 测试容器；`@ServiceConnection` 将动态连接地址交给 Spring Boot。
+3. Docker 只创建 pgvector、Kafka 测试容器；`@ServiceConnection` 将动态连接地址交给 Spring Boot，Redis 使用 local profile 直连原生实例。
 4. Flyway 执行 `V1__baseline.sql`，建立 schema、`vector` 扩展、九张核心表和必要索引。
 5. 测试执行 `SELECT 1`、Redis `PING`、Kafka topic create/delete，并查询九张表及 PostgreSQL 元数据注释。
-6. Ryuk 在测试结束时清理临时容器；Compose 中 PostgreSQL/Kafka 保持在虚拟机中运行。
+6. Ryuk 在测试结束时清理 PostgreSQL/Kafka 临时容器；Redis 测试只删除本次随机 key，Compose 中 PostgreSQL/Kafka 保持在虚拟机中运行。
 
 ```mermaid
 flowchart LR
@@ -35,7 +35,6 @@ flowchart LR
     S --> D[CentOS Docker]
     D --> P[pgvector PostgreSQL]
     D --> K[Kafka]
-    D --> R[Test Redis]
     F[Flyway V1] --> P
     A[application-local.yml] --> P
     A --> K
@@ -52,7 +51,7 @@ Compose 版本化描述开发依赖、端口和 volume。healthcheck 检查“�
 
 ### Testcontainers 与 `@ServiceConnection`
 
-Compose 是长期开发环境；Testcontainers 是每次测试的短生命周期真实依赖。`@ServiceConnection` 从容器推导 JDBC、Redis、Kafka 连接信息，测试不硬编码随机端口。若改用 mock，SQL 方言、Kafka broker 和 Redis 协议问题都可能被漏掉。
+Compose 是长期开发环境；Testcontainers 是每次测试的短生命周期真实依赖。`@ServiceConnection` 从容器推导 JDBC、Kafka 连接信息，测试不硬编码随机端口。Redis 是用户明确指定的原生环境例外，测试依靠随机 key 和精确删除避免相互污染。若改用 mock，SQL 方言、Kafka broker 和 Redis Lua/协议问题都可能被漏掉。
 
 ### Flyway 与 PostgreSQL 模块
 
@@ -68,7 +67,7 @@ Flyway 把 schema 变更按版本保存。Flyway 11 将 PostgreSQL 支持拆到 
 
 ## 5. 关键代码讲解
 
-[`InfrastructureTest.java`](../../src/test/java/com/opspilot/support/InfrastructureTest.java) 的三类容器均为 `static @Container`，在测试类生命周期中只启动一次。测试检查九张表与 PostgreSQL 元数据注释，避免只证明“能连数据库”却漏掉迁移或遗漏可读的数据字典。
+[`TestInfrastructureConfiguration.java`](../../src/test/java/com/opspilot/support/TestInfrastructureConfiguration.java) 只声明 PostgreSQL 与 Kafka 容器；[`InfrastructureTest.java`](../../src/test/java/com/opspilot/support/InfrastructureTest.java) 另用 Spring 配置连接原生 Redis。测试检查九张表与 PostgreSQL 元数据注释，避免只证明“能连数据库”却漏掉迁移或遗漏可读的数据字典。
 
 ```java
 assertThat(jdbcTemplate.queryForObject("select 1", Integer.class)).isEqualTo(1);
@@ -102,6 +101,7 @@ Flyway 降低 schema 漂移风险，Testcontainers 降低“开发机依赖碰�
 6. 用户在本地 profile 填入 Redis 凭据后，首次 `AUTH <password>` 与 `AUTH default <password>` 均失败。更正凭据后认证 `PING` 返回 `PONG`。未输出凭据，且没有提交该用户修改。
 
 7. V1 初版只包含八张表且未写表/字段注释；设计复审发现它无法承载 Task 8 的分块检索，也无法直接保存 Task 9 的根因候选、处置建议和引用。由于虚拟机真实数据库仍为空且尚未执行 Flyway，改在 V1 中以最小新增表数修订：新增 `knowledge_chunk`，用 `diagnosis_result` 的 JSONB 保存不需要跨诊断检索的结构化结果，并补充中文注释、事件幂等字段和查询索引。禁止用手工 SQL 绕过 Flyway，以免产生无迁移历史的漂移。
+8. 2026-07-20 发现共享测试配置与抑制测试仍残留 Redis Testcontainer；统一删除后首次完整回归因原生 Redis 旧指纹 key 得到 `DUPLICATE`。将测试输入随机化，并从 `FLUSHALL` 改为精确删除本次 key 后转绿，避免破坏开发数据。
 
 每个临时 Python 脚本均在执行结束后自删除；未留下密码、代理凭据或临时测试容器。
 
@@ -125,13 +125,13 @@ Flyway 降低 schema 漂移风险，Testcontainers 降低“开发机依赖碰�
 6. `mvn -B -Dtest=OpsPilotApplicationTest test`
    - `Tests run: 1, Failures: 0, Errors: 0, Skipped: 0`。
 
-尚未验证：使用真实 Redis 密码的 Spring 连接、Compose 中未启动的可观测性服务、容器资源上限下的压力表现。虚拟机真实 `opspilot` 数据库尚未执行 Flyway；必须由应用启动正式迁移，而不是手工复制 V1 SQL。
+尚未验证：Compose 中未启动的可观测性服务、容器资源上限下的压力表现。原生 Redis 的 Spring 连接与认证 Lua 已验证；虚拟机真实 `opspilot` 数据库的迁移仍必须由应用启动执行，不能手工复制 SQL 绕过 Flyway。
 
 ## 10. 面试讲解
 
 ### 60 秒项目讲解
 
-OpsPilot 在第二阶段把 PostgreSQL/pgvector、Kafka 和 Redis 依赖变成可验证的基础设施。我用 Testcontainers 加 `@ServiceConnection` 启动真实容器，测试先失败暴露了 Flyway 11 缺少 PostgreSQL 数据库模块的问题，补齐模块和 V1 迁移后，验证了 SQL、Redis PING、Kafka topic 管理、九张核心表以及完整的中文数据字典。开发环境 Docker 在 CentOS 虚拟机，所以我让 Docker API 只监听 loopback，再由 SSH 隧道供测试访问；镜像下载还通过 SSH 反向隧道复用宿主机代理。用户已有原生 Redis，因此没有再部署容器，密码只从环境变量读取。目前能证明的是隔离集成测试、PostgreSQL/Kafka health 和迁移可用；真实 Redis 认证及性能仍待配置和实测。
+OpsPilot 在第二阶段把 PostgreSQL/pgvector、Kafka 和 Redis 依赖变成可验证的基础设施。我用 Testcontainers 加 `@ServiceConnection` 启动隔离 PostgreSQL/Kafka，Redis 按环境约束直连 Linux 原生实例，并用随机 key、精确删除避免污染。测试先失败暴露了 Flyway 11 缺少 PostgreSQL 模块，补齐后验证 SQL、认证 Redis PING/Lua、Kafka topic、九张核心表和中文数据字典。Docker API 只监听虚拟机 loopback，再由 SSH 隧道供测试访问。目前能证明基础设施与迁移可用；性能仍待 Task 14 实测。
 
 ### 题目与参考回答
 

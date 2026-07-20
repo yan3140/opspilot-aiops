@@ -62,14 +62,15 @@ class AlertAcceptedConsumerTest {
         IncomingAlert incoming = IncomingAlert.sample(
             "diagnosis-idempotency", "prod", "HighLatency", Map.of("case", UUID.randomUUID().toString())
         );
-        AlertEntity alert = alertRepository.save(new AlertEntity(AlertFingerprint.from(incoming), incoming));
+        AlertEntity alert = new AlertEntity(AlertFingerprint.from(incoming), incoming);
+        alertRepository.insert(alert);
         UUID eventId = UUID.randomUUID();
         AlertAcceptedEvent event = new AlertAcceptedEvent(eventId, alert.id(), incoming.service());
 
         consumerService.consume(event);
         consumerService.consume(event);
 
-        var task = diagnosisTaskRepository.findBySourceEventId(eventId).orElseThrow();
+        var task = diagnosisTaskRepository.selectBySourceEventId(eventId).orElseThrow();
         assertThat(task.status()).isEqualTo(DiagnosisStatus.PENDING);
         assertThat(diagnosisTaskRepository.countBySourceEventId(eventId)).isEqualTo(1);
         assertThat(progressEventRepository.countByDiagnosisTaskId(task.id())).isEqualTo(1);
@@ -80,7 +81,8 @@ class AlertAcceptedConsumerTest {
         IncomingAlert incoming = IncomingAlert.sample(
             "diagnosis-kafka", "prod", "HighLatency", Map.of("case", UUID.randomUUID().toString())
         );
-        AlertEntity alert = alertRepository.save(new AlertEntity(AlertFingerprint.from(incoming), incoming));
+        AlertEntity alert = new AlertEntity(AlertFingerprint.from(incoming), incoming);
+        alertRepository.insert(alert);
         UUID eventId = UUID.randomUUID();
         String payload = """
             {"eventId":"%s","alertId":%d,"service":"%s"}
@@ -89,7 +91,7 @@ class AlertAcceptedConsumerTest {
         kafkaTemplate.send(KafkaTopics.ALERT_ACCEPTED, incoming.service(), payload).get();
 
         await(Duration.ofSeconds(10), () -> diagnosisTaskRepository.countBySourceEventId(eventId) == 1);
-        assertThat(diagnosisTaskRepository.findBySourceEventId(eventId)).isPresent();
+        assertThat(diagnosisTaskRepository.selectBySourceEventId(eventId)).isPresent();
     }
 
     @Test

@@ -83,7 +83,7 @@ flowchart LR
 
 第三，RAG 的价值不只是向量相似度，而是引用链。没有 documentId/source/section/chunkIndex，模型即使引用了真实文字，用户也无法复核。
 
-第四，解耦需要说明适用边界。业务依赖 VectorStore 接口是代码解耦；但当前原子性仍依赖 PgVectorStore 和 JPA 共用 PostgreSQL。换外部向量库时必须重新设计一致性，不能假设接口抽象自动解决分布式事务。
+第四，解耦需要说明适用边界。业务依赖 VectorStore 接口是代码解耦；但当前原子性仍依赖 PgVectorStore 和 MyBatis-Plus 共用 PostgreSQL DataSource/事务。换外部向量库时必须重新设计一致性，不能假设接口抽象自动解决分布式事务。
 
 第五，真实集成测试能发现 mock 看不到的问题。本周发现了 Controller 条件装配时序、旧表 ID/metadata 不兼容、PgVectorStore SQL 契约和 Tika 对伪造 PDF 的宽松识别。
 

@@ -1,7 +1,9 @@
 package com.opspilot.alert.repository;
 
 import com.opspilot.alert.entity.AlertOccurrenceEntity;
-import org.springframework.data.jpa.repository.JpaRepository;
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import org.apache.ibatis.annotations.Mapper;
 
-public interface AlertOccurrenceRepository extends JpaRepository<AlertOccurrenceEntity, Long> {
+@Mapper
+public interface AlertOccurrenceRepository extends BaseMapper<AlertOccurrenceEntity> {
 }
