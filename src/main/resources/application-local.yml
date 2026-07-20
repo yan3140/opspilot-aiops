@@ -12,3 +12,8 @@ spring:
       password: ${OPSPILOT_REDIS_PASSWORD}
   kafka:
     bootstrap-servers: ${OPSPILOT_KAFKA_BOOTSTRAP_SERVERS:192.168.25.129:9092}
+  ai:
+    openai:
+      api-key: ${OPSPILOT_OPENAI_API_KEY:}
+      embedding:
+        model: ${OPSPILOT_EMBEDDING_MODEL:text-embedding-3-small}

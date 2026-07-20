@@ -126,6 +126,44 @@ class InfrastructureTest {
     }
 
     @Test
+    void knowledge_chunk_matches_pgvector_store_contract_and_keeps_document_relation() {
+        Map<String, String> columnTypes = jdbcTemplate.query(
+            """
+            select column_name, data_type
+            from information_schema.columns
+            where table_schema = 'public'
+              and table_name = 'knowledge_chunk'
+              and column_name in ('id', 'content', 'metadata', 'embedding', 'document_id', 'chunk_index')
+            """,
+            resultSet -> {
+                Map<String, String> result = new java.util.HashMap<>();
+                while (resultSet.next()) {
+                    result.put(resultSet.getString("column_name"), resultSet.getString("data_type"));
+                }
+                return result;
+            }
+        );
+
+        assertThat(columnTypes)
+            .containsEntry("id", "uuid")
+            .containsEntry("content", "text")
+            .containsEntry("metadata", "jsonb")
+            .containsEntry("embedding", "USER-DEFINED")
+            .containsEntry("document_id", "bigint")
+            .containsEntry("chunk_index", "integer");
+        assertThat(jdbcTemplate.queryForObject(
+            """
+            select count(*)
+            from information_schema.table_constraints
+            where table_schema = 'public'
+              and table_name = 'knowledge_chunk'
+              and constraint_type = 'FOREIGN KEY'
+            """,
+            Integer.class
+        )).isEqualTo(1);
+    }
+
+    @Test
     void accepts_an_alert_and_writes_its_outbox_event_in_the_same_database_transaction() {
         var result = alertIngestionService.ingest(IncomingAlert.sample(
             "checkout-infrastructure", "prod", "HighLatency", Map.of("zone", "cn-a")

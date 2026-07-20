@@ -402,24 +402,25 @@ git commit -m "feat: collect guarded operational evidence"
 - Create: `src/main/java/com/opspilot/knowledge/service/impl/KnowledgeRetrieverImpl.java`
 - Create: `src/main/java/com/opspilot/knowledge/dto/KnowledgeCitation.java`
 - Create: `src/main/java/com/opspilot/knowledge/controller/KnowledgeController.java`
+- Create: `src/main/resources/db/migration/V2__align_knowledge_chunk_with_vector_store.sql`
 - Test: `src/test/java/com/opspilot/knowledge/support/KnowledgeChunkerTest.java`
 - Test: `src/test/java/com/opspilot/knowledge/service/impl/KnowledgeRetrieverTest.java`
 
-- [ ] **Step 1: 写切块与引用测试**
+- [x] **Step 1: 写切块与引用测试**
 
 Markdown 按标题边界切分，目标块 700 字符、重叠 100 字符；PDF 提取后沿用相同切块策略。每个 chunk metadata 必须包含 `documentId`、`title`、`source`、`section`、`chunkIndex`。检索只返回相似度达到 `0.72` 的前 5 条，并保留引用信息。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `mvn -B -Dtest=KnowledgeChunkerTest,KnowledgeRetrieverTest test`
 
 Expected: FAIL。
 
-- [ ] **Step 3: 实现导入与检索**
+- [x] **Step 3: 实现导入与检索**
 
 上传接口限制 Markdown/PDF、单文件 10MB；先计算 SHA-256 防重复，再解析、切块并写入 `VectorStore`。`KnowledgeRetriever.search(query)` 返回不可变的 `List<KnowledgeCitation>`，无结果时返回空列表而非虚构内容。
 
-- [ ] **Step 4: 运行测试并提交**
+- [x] **Step 4: 运行测试并提交**
 
 Run: `mvn -B -Dtest=KnowledgeChunkerTest,KnowledgeRetrieverTest test`
 
@@ -483,7 +484,7 @@ git commit -m "feat: orchestrate evidence-grounded AI diagnosis"
 - Create: `src/main/java/com/opspilot/diagnosis/dto/DiagnosisDetailResponse.java`
 - Create: `src/main/java/com/opspilot/diagnosis/controller/DiagnosisFeedbackController.java`
 - Create: `src/main/java/com/opspilot/diagnosis/entity/DiagnosisFeedbackEntity.java`
-- Create: `src/main/resources/db/migration/V2__diagnosis_feedback.sql`
+- Create: `src/main/resources/db/migration/V3__diagnosis_feedback.sql`
 - Test: `src/test/java/com/opspilot/progress/controller/DiagnosisProgressControllerTest.java`
 - Test: `src/test/java/com/opspilot/diagnosis/controller/DiagnosisFeedbackControllerTest.java`
 
@@ -499,7 +500,7 @@ Expected: FAIL。
 
 - [ ] **Step 3: 实现进度流与查询**
 
-进度先持久化再推送；单节点使用内存 emitter registry，断线恢复从 PostgreSQL 读取。查询 API 提供分页告警列表和单个诊断详情，证据与引用按采集顺序返回，不暴露内部 prompt 或密钥。`V2__diagnosis_feedback.sql` 建立反馈表和 `(diagnosis_id, session_id)` 唯一约束，Controller 对重复提交执行更新而不是新增。
+进度先持久化再推送；单节点使用内存 emitter registry，断线恢复从 PostgreSQL 读取。查询 API 提供分页告警列表和单个诊断详情，证据与引用按采集顺序返回，不暴露内部 prompt 或密钥。`V3__diagnosis_feedback.sql` 建立反馈表和 `(diagnosis_id, session_id)` 唯一约束，Controller 对重复提交执行更新而不是新增。
 
 - [ ] **Step 4: 运行测试并提交**
 
@@ -508,7 +509,7 @@ Run: `mvn -B -Dtest=DiagnosisProgressControllerTest,DiagnosisFeedbackControllerT
 Expected: PASS。
 
 ```powershell
-git add src/main/java/com/opspilot/progress src/main/java/com/opspilot/diagnosis/controller src/main/java/com/opspilot/diagnosis/dto src/main/java/com/opspilot/diagnosis/entity/DiagnosisFeedbackEntity.java src/main/resources/db/migration/V2__diagnosis_feedback.sql src/test/java/com/opspilot/progress src/test/java/com/opspilot/diagnosis/controller/DiagnosisFeedbackControllerTest.java
+git add src/main/java/com/opspilot/progress src/main/java/com/opspilot/diagnosis/controller src/main/java/com/opspilot/diagnosis/dto src/main/java/com/opspilot/diagnosis/entity/DiagnosisFeedbackEntity.java src/main/resources/db/migration/V3__diagnosis_feedback.sql src/test/java/com/opspilot/progress src/test/java/com/opspilot/diagnosis/controller/DiagnosisFeedbackControllerTest.java
 git commit -m "feat: stream resumable diagnosis progress"
 ```
 
