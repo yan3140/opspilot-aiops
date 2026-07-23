@@ -437,44 +437,124 @@ git commit -m "feat: ingest and retrieve operational knowledge"
 
 ## 第三周：AI 编排、实时进度与演示工作台
 
-### Task 9: 证据优先的 AI 诊断编排
+### Task 9: 证据约束的 AI 诊断编排
+
+**Status:** 已完成（2026-07-23）。本任务按用户要求统一回 Spring AI 技术栈：Agent 主流程使用 Spring AI Alibaba Graph 2.0 线的 `StateGraph` 编排；中转站 `/v1/responses` 只作为 OpenAI-compatible 模型接入，由 `WenwenResponsesChatModel` 适配为 Spring AI `ChatModel`，业务侧统一通过 `ChatClient` 调用；ZhipuAI starter 用于 RAG embedding，DeepSeek model 模块仅补齐 Graph 2.0 状态序列化器需要的消息类型 classpath，不作为 Agent 模型入口。
 
 **Files:**
-- Create: `src/main/java/com/opspilot/agent/support/DiagnosisPromptFactory.java`
-- Create: `src/main/java/com/opspilot/agent/support/ModelConcurrencyGuard.java`
-- Create: `src/main/java/com/opspilot/agent/service/AiDiagnosisClient.java`
-- Create: `src/main/java/com/opspilot/agent/service/impl/AiDiagnosisClientImpl.java`
-- Create: `src/main/java/com/opspilot/agent/dto/DiagnosisReport.java`
+- Create: `src/main/java/com/opspilot/diagnosis/config/AgentModelProperties.java`
+- Create: `src/main/java/com/opspilot/diagnosis/config/AgentChatClientConfiguration.java`
+- Create: `src/main/java/com/opspilot/diagnosis/dto/EvidenceBundle.java`
+- Create: `src/main/java/com/opspilot/diagnosis/dto/AlertProfile.java`
+- Create: `src/main/java/com/opspilot/diagnosis/dto/IncidentTimeline.java`
+- Create: `src/main/java/com/opspilot/diagnosis/dto/DiagnosticSignal.java`
+- Create: `src/main/java/com/opspilot/diagnosis/dto/AgentDiagnosisInput.java`
+- Create: `src/main/java/com/opspilot/diagnosis/dto/AgentDiagnosisOutput.java`
+- Create: `src/main/java/com/opspilot/diagnosis/dto/RootCauseHypothesis.java`
+- Create: `src/main/java/com/opspilot/diagnosis/dto/ScoredHypothesis.java`
+- Create: `src/main/java/com/opspilot/diagnosis/dto/RecommendedAction.java`
+- Create: `src/main/java/com/opspilot/diagnosis/service/AgentDiagnosisClient.java`
 - Create: `src/main/java/com/opspilot/diagnosis/service/DiagnosisOrchestrator.java`
+- Create: `src/main/java/com/opspilot/diagnosis/service/impl/WenwenResponsesChatModel.java`
+- Create: `src/main/java/com/opspilot/diagnosis/service/impl/SpringAiAgentDiagnosisClient.java`
 - Create: `src/main/java/com/opspilot/diagnosis/service/impl/DiagnosisOrchestratorImpl.java`
+- Create: `src/main/java/com/opspilot/diagnosis/tool/DiagnosisTool.java`
+- Create: `src/main/java/com/opspilot/diagnosis/tool/DiagnosisToolRegistry.java`
+- Create: `src/main/java/com/opspilot/diagnosis/tool/ToolCall.java`
+- Create: `src/main/java/com/opspilot/diagnosis/tool/ToolInput.java`
+- Create: `src/main/java/com/opspilot/diagnosis/tool/ToolResult.java`
+- Create: `src/main/java/com/opspilot/diagnosis/tool/ToolPlan.java`
+- Create: `src/main/java/com/opspilot/diagnosis/tool/impl/MetricEvidenceTool.java`
+- Create: `src/main/java/com/opspilot/diagnosis/tool/impl/LogEvidenceTool.java`
+- Create: `src/main/java/com/opspilot/diagnosis/tool/impl/KnowledgeSearchTool.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/ToolPlanFactory.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/AgentEvidenceRegistry.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/AgentEvidenceQualityEvaluator.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/AlertProfileBuilder.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/IncidentTimelineBuilder.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/DiagnosticSignalExtractor.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/RootCauseHypothesisGenerator.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/HypothesisScorer.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/RecommendedActionGenerator.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/AgentPromptFactory.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/AgentRetryExecutor.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/AgentOutputParser.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/AgentOutputValidator.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/DiagnosisAgentGraphWorkflow.java`
+- Create: `src/main/java/com/opspilot/diagnosis/entity/DiagnosisEvidenceEntity.java`
+- Create: `src/main/java/com/opspilot/diagnosis/entity/DiagnosisResultEntity.java`
+- Create: `src/main/java/com/opspilot/diagnosis/repository/DiagnosisEvidenceRepository.java`
+- Create: `src/main/java/com/opspilot/diagnosis/repository/DiagnosisResultRepository.java`
 - Create: `src/main/resources/prompts/diagnosis-system.st`
-- Test: `src/test/java/com/opspilot/agent/service/impl/AiDiagnosisClientTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/support/AgentEvidenceRegistryTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/support/AgentEvidenceQualityEvaluatorTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/tool/DiagnosisToolRegistryTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/tool/impl/DiagnosisToolTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/support/ToolPlanFactoryTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/support/AlertProfileBuilderTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/support/IncidentTimelineBuilderTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/support/DiagnosticSignalExtractorTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/support/RootCauseHypothesisGeneratorTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/support/HypothesisScorerTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/support/RecommendedActionGeneratorTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/support/AgentPromptFactoryTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/service/impl/WenwenResponsesAgentClientTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/support/AgentOutputValidatorTest.java`
 - Test: `src/test/java/com/opspilot/diagnosis/service/impl/DiagnosisOrchestratorTest.java`
 
-- [ ] **Step 1: 写结构化输出与降级测试**
+- [x] **Step 1: 写 Agent 约束、流程和分层测试**
 
-`DiagnosisReport` 必须包含 `summary`、1 至 3 个 `RootCauseCandidate`、`evidenceIds`、`confidence`（0 至 1）、`actions` 和 `citations`。模型超时、无许可或 JSON 解析失败时，编排器进入 `DEGRADED`，返回已采集证据摘要且不生成根因断言。并发测试同时发起 20 个调用，实际进入模型客户端的调用数不得超过配置值 4。
+Agent 不自动执行运维命令，而是围绕 `diagnosis` 模块构建“证据约束型诊断 Agent”。模型输入先被拆成稳定业务阶段：证据登记、告警画像、时间线、异常信号、候选根因、规则评分、人工排查建议和最终报告。模型只负责窄任务生成，所有 evidenceId、置信度、越权动作和结构化 JSON 都由本地代码校验。
 
-- [ ] **Step 2: 运行测试确认失败**
+Spring AI 边界：`OPENAI_API_KEY` 用于 Agent 主模型，默认中转站 endpoint 为 `https://api.wenwenai.org/v1/responses`；`ZHIPU_KEY` 用于 Task 8 RAG Embedding。中转站 HTTP 细节被封装在 `WenwenResponsesChatModel`，上层只使用 Spring AI `ChatClient`。
 
-Run: `mvn -B -Dtest=AiDiagnosisClientTest,DiagnosisOrchestratorTest test`
+- [x] **Step 2: 运行测试确认失败**
 
-Expected: FAIL。
+Run: `mvn -B -Dtest=AgentEvidenceRegistryTest,AgentEvidenceQualityEvaluatorTest,DiagnosisToolRegistryTest,DiagnosisToolTest,ToolPlanFactoryTest,AlertProfileBuilderTest,IncidentTimelineBuilderTest,DiagnosticSignalExtractorTest,RootCauseHypothesisGeneratorTest,HypothesisScorerTest,RecommendedActionGeneratorTest,AgentPromptFactoryTest,WenwenResponsesAgentClientTest,AgentOutputValidatorTest,DiagnosisOrchestratorTest test`
 
-- [ ] **Step 3: 实现提示词、并发闸门和编排**
+Expected: FAIL（红灯阶段缺少 Agent DTO、工具抽象、模型适配器和 Graph 工作流）。
 
-系统提示明确要求“只根据 evidence 和 citations 推断；缺失证据必须说明；不得建议执行未授权命令”。`ModelConcurrencyGuard` 使用公平 `Semaphore(4)`，等待 2 秒失败后触发降级。ChatClient 使用结构化实体映射；Resilience4j 配置 8 秒超时、最多 2 次重试和 50% 失败率熔断。
+- [x] **Step 3: 阶段 A：实现证据登记、告警画像和证据质量门禁**
 
-- [ ] **Step 4: 运行测试并提交**
+`AgentEvidenceRegistry` 将告警、Prometheus、Loki 和 RAG 证据统一登记为 `alert:A1`、`metric:M1`、`log:L1`、`knowledge:K1` 等稳定 evidenceId。`AlertProfileBuilder` 生成可传给模型的告警画像。`AgentEvidenceQualityEvaluator` 输出 `SUFFICIENT`、`PARTIAL` 或 `INSUFFICIENT`；证据不足时不调用模型，直接降级。
 
-Run: `mvn -B -Dtest=AiDiagnosisClientTest,DiagnosisOrchestratorTest test`
+- [x] **Step 4: 阶段 B：实现工具计划、时间线和异常信号提取**
 
-Expected: PASS。
+`ToolPlanFactory` 固定生成 `metric.query -> log.search -> knowledge.search` 工具顺序。`DiagnosisToolRegistry` 只允许执行已注册工具。`MetricEvidenceTool`、`LogEvidenceTool`、`KnowledgeSearchTool` 分别复用 Task 7/8 的 Prometheus、Loki 和 RAG 能力。`IncidentTimelineBuilder` 与 `DiagnosticSignalExtractor` 把原始证据压缩成模型可读的异常信号。
+
+- [x] **Step 5: 阶段 C：实现候选根因、规则评分和人工排查建议**
+
+`RootCauseHypothesisGenerator` 只生成 1–3 个候选根因；`HypothesisScorer` 用指标、日志、知识库引用和反证对模型初始置信度做规则校准；`RecommendedActionGenerator` 只生成“人工排查建议”，禁止自动 SSH、删除资源或修改配置。
+
+- [x] **Step 6: 阶段 D：实现 Spring AI 模型接入与失败重试**
+
+`WenwenResponsesChatModel` 实现 Spring AI `ChatModel`，把中转站 Responses API 响应包装为 `ChatResponse`。`SpringAiAgentDiagnosisClient` 使用 `ChatClient` 调用模型。`AgentRetryExecutor` 只重试连接/读取超时、HTTP 429 和 5xx；HTTP 400/401/403/404 不重试，直接进入降级路径。
+
+- [x] **Step 7: 阶段 E：实现结构化输出解析、修复和校验**
+
+`AgentOutputParser` 只接受合法 JSON；`AgentOutputValidator` 校验字段完整性、置信度范围、evidenceId 是否真实存在以及建议是否越权。模型输出不合法时，生成器会携带校验错误再请求一次 JSON 修复，第二次仍失败则降级。
+
+- [x] **Step 8: 阶段 F：实现 Spring AI Alibaba Graph 诊断编排**
+
+`DiagnosisOrchestratorImpl` 保持 MVC serviceImpl 入口，只负责事务边界和用例调用。`DiagnosisAgentGraphWorkflow` 使用 Spring AI Alibaba Graph `StateGraph` 编排 `profile -> planTools -> callTools -> registerEvidence -> qualityGate -> buildTimeline -> extractSignals -> generateHypotheses -> scoreHypotheses -> generateActions -> validateAndComplete`。数据库状态仍映射到 Task 6 已定义的 `COLLECTING_EVIDENCE`、`RETRIEVING_KNOWLEDGE`、`REASONING`、`SUCCEEDED`、`DEGRADED`、`FAILED`。
+
+- [x] **Step 9: 运行测试并提交**
+
+Run: `mvn -B -Dtest=AgentEvidenceRegistryTest,AgentEvidenceQualityEvaluatorTest,DiagnosisToolRegistryTest,DiagnosisToolTest,ToolPlanFactoryTest,AlertProfileBuilderTest,IncidentTimelineBuilderTest,DiagnosticSignalExtractorTest,RootCauseHypothesisGeneratorTest,HypothesisScorerTest,RecommendedActionGeneratorTest,AgentPromptFactoryTest,WenwenResponsesAgentClientTest,AgentOutputValidatorTest,DiagnosisOrchestratorTest test`
+
+Actual: PASS，`Tests run: 17, Failures: 0, Errors: 0, Skipped: 0`。
+
+- [ ] **后续优化：Agent 生产侧有界并发执行**
+
+本项来自 2026-07-23 的 Agent-only 50 条真实评测：顺序调用 50 次模型耗时约 5 分 38 秒，评测器改为 8 并发后降至约 50 秒，说明多条诊断任务之间必须支持并发执行。
+
+优化方向：生产侧不要为每个告警简单 `new Thread`，而是采用有界并发模型：`Kafka 并发消费 / 诊断任务 worker -> 有界 Agent 线程池 -> 超时 + 重试 + 限流 + 降级`。单个诊断内部的根因生成、评分、建议生成仍按依赖顺序执行；不同告警之间允许并发。后续实现时需要补充队列容量、拒绝策略、模型并发上限、超时阈值、429/5xx 重试、降级输出以及并发压测。
 
 ```powershell
-git add src/main/java/com/opspilot/agent src/main/java/com/opspilot/diagnosis/service src/main/resources/prompts src/test
+git add docs src/main/java/com/opspilot/diagnosis src/main/resources/prompts src/test/java/com/opspilot/diagnosis pom.xml
 git commit -m "feat: orchestrate evidence-grounded AI diagnosis"
 ```
+
 
 ### Task 10: 进度事件、SSE 断线续传与查询 API
 

@@ -2,6 +2,7 @@ package com.opspilot.alert.entity;
 
 import com.opspilot.alert.dto.IncomingAlert;
 import com.opspilot.alert.support.AlertFingerprint;
+import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -11,6 +12,7 @@ import java.time.Instant;
 import java.util.Map;
 
 /** 告警聚合持久化对象；简单 CRUD 由 MyBatis-Plus 根据表映射生成。 */
+@JsonAutoDetect(fieldVisibility = JsonAutoDetect.Visibility.ANY)
 @TableName(value = "alert", autoResultMap = true)
 public class AlertEntity {
 
@@ -54,6 +56,30 @@ public class AlertEntity {
 
     public String fingerprint() {
         return fingerprint;
+    }
+
+    public String service() {
+        return service;
+    }
+
+    public String environment() {
+        return environment;
+    }
+
+    public String ruleName() {
+        return ruleName;
+    }
+
+    public Map<String, String> labels() {
+        return Map.copyOf(labels);
+    }
+
+    public Instant createdAt() {
+        return createdAt;
+    }
+
+    public Instant lastSeenAt() {
+        return lastSeenAt;
     }
 
     public void recordDuplicate() {

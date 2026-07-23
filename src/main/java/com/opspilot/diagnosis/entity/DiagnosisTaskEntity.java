@@ -3,6 +3,7 @@ package com.opspilot.diagnosis.entity;
 import com.opspilot.diagnosis.dto.DiagnosisStatus;
 import com.opspilot.diagnosis.support.DiagnosisStateMachine;
 import com.opspilot.event.dto.AlertAcceptedEvent;
+import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -12,6 +13,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 /** 由一条告警事件创建的诊断任务；sourceEventId 是 Kafka 重投时的幂等键。 */
+@JsonAutoDetect(fieldVisibility = JsonAutoDetect.Visibility.ANY)
 @TableName(value = "diagnosis_task", autoResultMap = true)
 public class DiagnosisTaskEntity {
 

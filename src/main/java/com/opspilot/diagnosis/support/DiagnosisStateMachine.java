@@ -3,8 +3,10 @@ package com.opspilot.diagnosis.support;
 import com.opspilot.diagnosis.dto.DiagnosisStatus;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.stereotype.Component;
 
 /** 集中约束诊断状态迁移，避免消费者重试或并发更新造成状态跳跃。 */
+@Component
 public class DiagnosisStateMachine {
 
     private static final Map<DiagnosisStatus, Set<DiagnosisStatus>> ALLOWED_TRANSITIONS = Map.of(
