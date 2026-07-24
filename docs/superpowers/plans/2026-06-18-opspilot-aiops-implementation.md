@@ -550,6 +550,10 @@ Actual: PASS，`Tests run: 17, Failures: 0, Errors: 0, Skipped: 0`。
 
 优化方向：生产侧不要为每个告警简单 `new Thread`，而是采用有界并发模型：`Kafka 并发消费 / 诊断任务 worker -> 有界 Agent 线程池 -> 超时 + 重试 + 限流 + 降级`。单个诊断内部的根因生成、评分、建议生成仍按依赖顺序执行；不同告警之间允许并发。后续实现时需要补充队列容量、拒绝策略、模型并发上限、超时阈值、429/5xx 重试、降级输出以及并发压测。
 
+- [ ] **后续优化：诊断 Memory 与用户-Agent 上下文交流**
+
+当前 Task 9 只实现了单次诊断内的证据约束 Agent：RAG 知识库属于文档记忆，但尚未实现“系统自己经历过的诊断历史记忆”，也没有实现用户与 Agent 围绕某次诊断继续追问、补充信息、修正判断的会话上下文。后续需要设计两类 memory：第一类是业务诊断记忆，基于历史告警、历史证据、诊断结果和用户反馈，按 service、rule、fingerprint 与向量相似度检索相似事故，并作为 `SimilarIncidentEvidence` 进入下一次诊断；第二类是交互式会话记忆，支持用户对某次诊断继续问“为什么这么判断”“还有没有其他可能”“我补充一段日志后重新分析”，Agent 需要带着该诊断的上下文、已引用证据、用户追问和补充信息回答。该优化应在 Task10 进度/反馈能力稳定后再展开，避免把实时展示、反馈采集和多轮对话 memory 混在同一阶段实现。
+
 ```powershell
 git add docs src/main/java/com/opspilot/diagnosis src/main/resources/prompts src/test/java/com/opspilot/diagnosis pom.xml
 git commit -m "feat: orchestrate evidence-grounded AI diagnosis"
