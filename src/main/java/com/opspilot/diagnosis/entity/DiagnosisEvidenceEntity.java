@@ -42,4 +42,32 @@ public class DiagnosisEvidenceEntity {
         entity.createdAt = Instant.now();
         return entity;
     }
+
+    public Long id() {
+        return id;
+    }
+
+    public Long diagnosisTaskId() {
+        return diagnosisTaskId;
+    }
+
+    public Long sequenceNumber() {
+        return sequenceNumber;
+    }
+
+    public String sourceType() {
+        return sourceType;
+    }
+
+    public String sourceReference() {
+        return sourceReference;
+    }
+
+    public String content() {
+        return content;
+    }
+
+    public Instant createdAt() {
+        return createdAt;
+    }
 }

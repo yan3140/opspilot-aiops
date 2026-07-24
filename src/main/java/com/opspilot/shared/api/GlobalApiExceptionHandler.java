@@ -58,6 +58,11 @@ public class GlobalApiExceptionHandler {
         return failure(ApiErrorCode.INVALID_REQUEST, null);
     }
 
+    @ExceptionHandler(ResourceNotFoundException.class)
+    public ResponseEntity<ApiResponse<String>> handleNotFound(ResourceNotFoundException exception) {
+        return failure(ApiErrorCode.NOT_FOUND, exception.getMessage());
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception exception) {
         return failure(ApiErrorCode.INTERNAL_ERROR, null);

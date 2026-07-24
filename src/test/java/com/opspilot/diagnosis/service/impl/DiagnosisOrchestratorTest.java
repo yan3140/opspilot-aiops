@@ -33,6 +33,7 @@ import com.opspilot.diagnosis.tool.DiagnosisToolRegistry;
 import com.opspilot.diagnosis.tool.ToolInput;
 import com.opspilot.diagnosis.tool.ToolResult;
 import com.opspilot.event.dto.AlertAcceptedEvent;
+import com.opspilot.progress.service.ProgressEventService;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.List;
@@ -53,6 +54,9 @@ class DiagnosisOrchestratorTest {
 
     @Mock
     private DiagnosisResultRepository resultRepository;
+
+    @Mock
+    private ProgressEventService progressEventService;
 
     @Test
     void persists_evidence_scores_hypotheses_and_marks_task_succeeded() {
@@ -85,7 +89,8 @@ class DiagnosisOrchestratorTest {
             new RootCauseHypothesisGenerator(client, new AgentPromptFactory(), parser, validator),
             new HypothesisScorer(),
             new RecommendedActionGenerator(client, new AgentPromptFactory(), parser, validator),
-            validator
+            validator,
+            progressEventService
         );
         var orchestrator = new DiagnosisOrchestratorImpl(workflow);
         var task = DiagnosisTaskEntity.pending(AlertAcceptedEvent.create(123L, "checkout"));

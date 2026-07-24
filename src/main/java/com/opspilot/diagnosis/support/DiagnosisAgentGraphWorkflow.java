@@ -35,6 +35,7 @@ import com.opspilot.diagnosis.repository.DiagnosisResultRepository;
 import com.opspilot.diagnosis.repository.DiagnosisTaskRepository;
 import com.opspilot.diagnosis.tool.DiagnosisToolRegistry;
 import com.opspilot.diagnosis.tool.ToolResult;
+import com.opspilot.progress.service.ProgressEventService;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -82,6 +83,7 @@ public class DiagnosisAgentGraphWorkflow {
     private final HypothesisScorer hypothesisScorer;
     private final RecommendedActionGenerator actionGenerator;
     private final AgentOutputValidator outputValidator;
+    private final ProgressEventService progressEventService;
     private final CompiledGraph graph;
 
     public DiagnosisAgentGraphWorkflow(
@@ -99,7 +101,8 @@ public class DiagnosisAgentGraphWorkflow {
         RootCauseHypothesisGenerator hypothesisGenerator,
         HypothesisScorer hypothesisScorer,
         RecommendedActionGenerator actionGenerator,
-        AgentOutputValidator outputValidator
+        AgentOutputValidator outputValidator,
+        ProgressEventService progressEventService
     ) {
         this.taskRepository = taskRepository;
         this.evidenceRepository = evidenceRepository;
@@ -116,6 +119,7 @@ public class DiagnosisAgentGraphWorkflow {
         this.hypothesisScorer = hypothesisScorer;
         this.actionGenerator = actionGenerator;
         this.outputValidator = outputValidator;
+        this.progressEventService = progressEventService;
         this.graph = compileGraph();
     }
 
@@ -247,6 +251,7 @@ public class DiagnosisAgentGraphWorkflow {
         var task = task(state);
         task.transitionTo(DiagnosisStatus.COLLECTING_EVIDENCE, stateMachine, null);
         taskRepository.updateById(task);
+        appendProgress(task, "COLLECTING_EVIDENCE", "正在采集指标和日志证据");
         return Map.of(PROFILE, profileBuilder.build(alert(state)));
     }
 
@@ -262,6 +267,7 @@ public class DiagnosisAgentGraphWorkflow {
             if ("knowledge.search".equals(call.toolName())) {
                 task.transitionTo(DiagnosisStatus.RETRIEVING_KNOWLEDGE, stateMachine, null);
                 taskRepository.updateById(task);
+                appendProgress(task, "RETRIEVING_KNOWLEDGE", "正在检索 RAG 知识库");
             }
             results.add(toolRegistry.execute(call));
         }
@@ -283,6 +289,7 @@ public class DiagnosisAgentGraphWorkflow {
         var quality = qualityEvaluator.evaluate(bundle);
         task(state).transitionTo(DiagnosisStatus.REASONING, stateMachine, null);
         taskRepository.updateById(task(state));
+        appendProgress(task(state), "REASONING", "Agent 正在基于证据生成诊断结论");
         if (quality == EvidenceQuality.INSUFFICIENT) {
             return Map.of(
                 QUALITY, quality,
@@ -354,6 +361,7 @@ public class DiagnosisAgentGraphWorkflow {
         task(state).transitionTo(DiagnosisStatus.SUCCEEDED, stateMachine, null);
         taskRepository.updateById(task(state));
         resultRepository.insert(DiagnosisResultEntity.from(task(state).id(), output));
+        appendProgress(task(state), "SUCCEEDED", "诊断完成");
         return Map.of(OUTPUT, output);
     }
 
@@ -377,7 +385,15 @@ public class DiagnosisAgentGraphWorkflow {
         task.transitionTo(DiagnosisStatus.DEGRADED, stateMachine, output.degradationReason());
         taskRepository.updateById(task);
         resultRepository.insert(DiagnosisResultEntity.from(task.id(), output));
+        appendProgress(task, "DEGRADED", "诊断已降级：" + output.degradationReason());
         return output;
+    }
+
+    private void appendProgress(DiagnosisTaskEntity task, String eventType, String message) {
+        progressEventService.append(task.id(), eventType, Map.of(
+            "status", task.status().name(),
+            "message", message
+        ));
     }
 
     private DiagnosisTaskEntity task(OverAllState state) {

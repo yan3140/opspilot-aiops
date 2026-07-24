@@ -576,25 +576,32 @@ git commit -m "feat: orchestrate evidence-grounded AI diagnosis"
 - Test: `src/test/java/com/opspilot/progress/controller/DiagnosisProgressControllerTest.java`
 - Test: `src/test/java/com/opspilot/diagnosis/controller/DiagnosisFeedbackControllerTest.java`
 
-- [ ] **Step 1: 写 SSE 行为测试**
+- [x] **Step 1: 写 SSE 行为测试**
 
 首次连接 `/api/v1/diagnoses/{id}/events` 依次收到持久化事件；携带 `Last-Event-ID: 3` 时只返回序号大于 3 的事件；每 15 秒发送 heartbeat；任务进入终态后发送 `complete` 并关闭连接。反馈接口 `POST /api/v1/diagnoses/{id}/feedback` 只接受 `HELPFUL` 或 `NOT_HELPFUL` 和最多 500 字的 comment；同一诊断与匿名 session 只能保留一条反馈。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `mvn -B -Dtest=DiagnosisProgressControllerTest,DiagnosisFeedbackControllerTest test`
 
 Expected: FAIL。
 
-- [ ] **Step 3: 实现进度流与查询**
+- [x] **Step 3: 实现进度流与查询**
 
 进度先持久化再推送；单节点使用内存 emitter registry，断线恢复从 PostgreSQL 读取。查询 API 提供分页告警列表和单个诊断详情，证据与引用按采集顺序返回，不暴露内部 prompt 或密钥。`V3__diagnosis_feedback.sql` 建立反馈表和 `(diagnosis_id, session_id)` 唯一约束，Controller 对重复提交执行更新而不是新增。
 
-- [ ] **Step 4: 运行测试并提交**
+- [x] **Step 4: 运行测试并提交**
 
 Run: `mvn -B -Dtest=DiagnosisProgressControllerTest,DiagnosisFeedbackControllerTest test`
 
 Expected: PASS。
+
+实际完成记录：
+
+- RED：`mvn -B -Dtest=DiagnosisProgressControllerTest,DiagnosisFeedbackControllerTest,DiagnosisQueryControllerTest test`，首次失败于缺少 Task10 Controller/Service/DTO 与进度补发能力。
+- GREEN：`mvn -B -Dtest=DiagnosisProgressControllerTest,DiagnosisFeedbackControllerTest,DiagnosisQueryControllerTest,DiagnosisFeedbackServiceImplTest,AlertAcceptedConsumerServiceImplTest,DiagnosisOrchestratorTest test`，结果 `Tests run: 8, Failures: 0, Errors: 0, Skipped: 0`。
+- 非 Docker 回归：`mvn -B -Dtest=AiEmbeddingLocalConfigurationTest,PersistenceArchitectureTest,DiagnosisProgressControllerTest,KnowledgeControllerTest,DocumentParserTest,KnowledgeChunkerTest,KnowledgeDocumentServiceImplTest,KnowledgeRetrieverTest,EvidenceClientTest,KafkaErrorConfigurationTest,AlertAcceptedEventTest,OutboxEventEntityTest,OutboxPublisherServiceImplTest,DiagnosisFeedbackControllerTest,DiagnosisQueryControllerTest,DiagnosisTaskEntityTest,AgentDiagnosisEvaluationTest,AgentEvidenceQualityEvaluatorTest,AgentEvidenceRegistryTest,AgentOutputValidatorTest,AgentPromptFactoryTest,AlertProfileBuilderTest,DiagnosisStateMachineTest,DiagnosticSignalExtractorTest,HypothesisScorerTest,IncidentTimelineBuilderTest,RecommendedActionGeneratorTest,RootCauseHypothesisGeneratorTest,ToolPlanFactoryTest,DiagnosisToolRegistryTest,DiagnosisToolTest,AlertAcceptedConsumerServiceImplTest,DiagnosisFeedbackServiceImplTest,DiagnosisOrchestratorTest,WenwenResponsesAgentClientTest,AlertWebhookControllerTest,AlertFingerprintTest,TransientDatabaseRetryExecutorTest,AlertIngestionServiceImplTest,AlertPersistenceServiceImplTest,AlertSuppressionServiceImplTest test`，结果 `Tests run: 78, Failures: 0, Errors: 0, Skipped: 1`，跳过项为需显式开启的 Agent 评测集。
+- 真实 VM schema smoke：启动 Linux Docker 中 PostgreSQL/Kafka 后运行 `mvn -B -Dtest=LocalVmTask10SchemaSmokeTest test`，结果 `Tests run: 1, Failures: 0, Errors: 0, Skipped: 0`；该测试为一次性环境探针，已删除，不进入仓库。
 
 ```powershell
 git add src/main/java/com/opspilot/progress src/main/java/com/opspilot/diagnosis/controller src/main/java/com/opspilot/diagnosis/dto src/main/java/com/opspilot/diagnosis/entity/DiagnosisFeedbackEntity.java src/main/resources/db/migration/V3__diagnosis_feedback.sql src/test/java/com/opspilot/progress src/test/java/com/opspilot/diagnosis/controller/DiagnosisFeedbackControllerTest.java

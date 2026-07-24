@@ -30,13 +30,50 @@ public class ProgressEventEntity {
     protected ProgressEventEntity() {
     }
 
-    public static ProgressEventEntity diagnosisCreated(DiagnosisTaskEntity task) {
+    public static ProgressEventEntity of(
+        Long diagnosisTaskId,
+        Long sequenceNumber,
+        String eventType,
+        Map<String, ?> payload
+    ) {
         var event = new ProgressEventEntity();
-        event.diagnosisTaskId = task.id();
-        event.sequenceNumber = 1L;
-        event.eventType = "DIAGNOSIS_CREATED";
-        event.payload = Map.of("status", task.status().name(), "alertId", task.alertId());
+        event.diagnosisTaskId = diagnosisTaskId;
+        event.sequenceNumber = sequenceNumber;
+        event.eventType = eventType;
+        event.payload = Map.copyOf(payload);
         event.createdAt = Instant.now();
         return event;
+    }
+
+    public static ProgressEventEntity diagnosisCreated(DiagnosisTaskEntity task) {
+        return of(task.id(), 1L, "DIAGNOSIS_CREATED", Map.of(
+            "status", task.status().name(),
+            "alertId", task.alertId(),
+            "message", "诊断任务已创建"
+        ));
+    }
+
+    public Long id() {
+        return id;
+    }
+
+    public Long diagnosisTaskId() {
+        return diagnosisTaskId;
+    }
+
+    public Long sequenceNumber() {
+        return sequenceNumber;
+    }
+
+    public String eventType() {
+        return eventType;
+    }
+
+    public Map<String, Object> payload() {
+        return Map.copyOf(payload);
+    }
+
+    public Instant createdAt() {
+        return createdAt;
     }
 }

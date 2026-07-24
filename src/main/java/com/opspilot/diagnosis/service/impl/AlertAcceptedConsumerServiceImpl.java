@@ -8,8 +8,8 @@ import com.opspilot.diagnosis.repository.DiagnosisTaskRepository;
 import com.opspilot.diagnosis.service.AlertAcceptedConsumerService;
 import com.opspilot.event.config.KafkaTopics;
 import com.opspilot.event.dto.AlertAcceptedEvent;
-import com.opspilot.progress.entity.ProgressEventEntity;
-import com.opspilot.progress.repository.ProgressEventRepository;
+import com.opspilot.progress.service.ProgressEventService;
+import java.util.Map;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,15 +19,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class AlertAcceptedConsumerServiceImpl implements AlertAcceptedConsumerService {
 
     private final DiagnosisTaskRepository diagnosisTaskRepository;
-    private final ProgressEventRepository progressEventRepository;
+    private final ProgressEventService progressEventService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public AlertAcceptedConsumerServiceImpl(
         DiagnosisTaskRepository diagnosisTaskRepository,
-        ProgressEventRepository progressEventRepository
+        ProgressEventService progressEventService
     ) {
         this.diagnosisTaskRepository = diagnosisTaskRepository;
-        this.progressEventRepository = progressEventRepository;
+        this.progressEventService = progressEventService;
     }
 
     /** Kafka listener 返回前数据库事务必须成功；抛出异常时由容器错误处理器决定重试。 */
@@ -56,7 +56,11 @@ public class AlertAcceptedConsumerServiceImpl implements AlertAcceptedConsumerSe
         }
         DiagnosisTaskEntity task = DiagnosisTaskEntity.pending(event);
         diagnosisTaskRepository.insert(task);
-        progressEventRepository.insert(ProgressEventEntity.diagnosisCreated(task));
+        progressEventService.append(task.id(), "DIAGNOSIS_CREATED", Map.of(
+            "status", task.status().name(),
+            "alertId", task.alertId(),
+            "message", "诊断任务已创建"
+        ));
     }
 
     private void validateSchema(AlertAcceptedEvent event) {

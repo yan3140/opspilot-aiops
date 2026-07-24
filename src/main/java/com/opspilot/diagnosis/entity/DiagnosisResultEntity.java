@@ -67,4 +67,40 @@ public class DiagnosisResultEntity {
         entity.createdAt = Instant.now();
         return entity;
     }
+
+    public Long id() {
+        return id;
+    }
+
+    public Long diagnosisTaskId() {
+        return diagnosisTaskId;
+    }
+
+    public String summary() {
+        return summary;
+    }
+
+    public List<Map<String, Object>> rootCauses() {
+        return List.copyOf(rootCauses);
+    }
+
+    public List<String> evidenceIds() {
+        return List.copyOf(evidenceIds);
+    }
+
+    public List<Map<String, Object>> actions() {
+        return List.copyOf(actions);
+    }
+
+    public List<Map<String, Object>> citations() {
+        return List.copyOf(citations);
+    }
+
+    public Double confidence() {
+        return confidence;
+    }
+
+    public Instant createdAt() {
+        return createdAt;
+    }
 }
