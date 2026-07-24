@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title th:text="|诊断 #${detail.diagnosisId()} · OpsPilot|">诊断详情 · OpsPilot</title>
+    <link rel="stylesheet" th:href="@{/app.css}">
+</head>
+<body th:attr="data-diagnosis-id=${detail.diagnosisId()}">
+<main class="shell detail-shell">
+    <nav class="topbar" aria-label="页面导航">
+        <a class="back-link" href="/">← 返回工作台</a>
+        <span class="pill" th:classappend="| status-${#strings.toLowerCase(detail.status().name())}|"
+              th:text="${detail.status().name()}">SUCCEEDED</span>
+    </nav>
+
+    <section class="hero-card compact">
+        <p class="eyebrow">Diagnosis</p>
+        <h1 th:text="|${detail.alert().service()} · ${detail.alert().ruleName()}|">checkout · HighLatency</h1>
+        <p class="hero-copy">
+            环境 <span th:text="${detail.alert().environment()}">prod</span>
+            · 告警 ID <span th:text="${detail.alert().alertId()}">7</span>
+            · 诊断 ID <span th:text="${detail.diagnosisId()}">42</span>
+        </p>
+        <p class="status-note" id="live-status-text"
+           th:text="${detail.failureReason() != null ? detail.failureReason() : '诊断状态已同步，实时进度将通过 SSE 自动追加。'}">
+            诊断状态已同步，实时进度将通过 SSE 自动追加。
+        </p>
+    </section>
+
+    <section class="grid">
+        <article class="panel timeline-card" aria-labelledby="progress-title">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Realtime</p>
+                    <h2 id="progress-title">时间线</h2>
+                </div>
+                <span class="live-dot" aria-label="实时连接状态"></span>
+            </div>
+            <ol id="progress-timeline" class="timeline">
+                <li th:each="event : ${detail.progress()}" th:attr="data-sequence=${event.sequenceNumber()}">
+                    <span class="timeline-index" th:text="${event.sequenceNumber()}">1</span>
+                    <div>
+                        <strong th:text="${event.eventType()}">SUCCEEDED</strong>
+                        <p th:text="${event.payload()['message'] ?: event.eventType()}">诊断完成</p>
+                        <time th:text="${event.createdAt()}">2026-07-24T05:00:30Z</time>
+                    </div>
+                </li>
+            </ol>
+        </article>
+
+        <article id="root-causes-section" class="panel" aria-labelledby="root-causes-title">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Reasoning</p>
+                    <h2 id="root-causes-title">根因候选</h2>
+                </div>
+            </div>
+            <p class="summary" th:if="${detail.result() != null}" th:text="${detail.result().summary()}">
+                checkout 延迟升高。
+            </p>
+            <ul class="card-list" th:if="${detail.result() != null}">
+                <li th:each="cause : ${detail.result().rootCauses()}">
+                    <strong th:text="${cause['title'] ?: cause['name'] ?: '候选根因'}">候选根因</strong>
+                    <span th:if="${cause['score'] != null}" th:text="|置信度 ${cause['score']}|">置信度 0.86</span>
+                </li>
+            </ul>
+            <p class="muted" th:if="${detail.result() == null}">结论仍在生成中。</p>
+        </article>
+
+        <article id="evidence-section" class="panel wide" aria-labelledby="evidence-title">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Evidence</p>
+                    <h2 id="evidence-title">证据</h2>
+                </div>
+            </div>
+            <div class="evidence-list">
+                <section th:each="evidence : ${detail.evidence()}" class="evidence-card"
+                         th:id="|evidence-${evidence.sequenceNumber()}|">
+                    <span class="pill neutral" th:text="|E-${evidence.sequenceNumber()} · ${evidence.sourceType()}|">
+                        E-1 · metric
+                    </span>
+                    <h3 th:text="${evidence.sourceReference()}">prometheus:checkout_latency_p95</h3>
+                    <p th:text="${evidence.content()}">p95 latency &gt; 900ms</p>
+                    <time th:text="${evidence.createdAt()}">2026-07-24T05:00:00Z</time>
+                </section>
+            </div>
+        </article>
+
+        <article id="citations-section" class="panel" aria-labelledby="citations-title">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Citations</p>
+                    <h2 id="citations-title">引用</h2>
+                </div>
+            </div>
+            <ul class="link-list" th:if="${detail.result() != null}">
+                <li th:each="citation : ${detail.result().citations()}">
+                    <a th:href="|#evidence-${#strings.replace(citation['evidenceId'] ?: 'E-0', 'E-', '')}|"
+                       th:text="${citation['evidenceId'] ?: 'Evidence'}">E-1</a>
+                    <span th:text="${citation['source'] ?: citation['reference'] ?: '未标注来源'}">runbook</span>
+                </li>
+            </ul>
+            <p class="muted" th:if="${detail.result() == null}">暂未生成引用。</p>
+        </article>
+
+        <article id="actions-section" class="panel" aria-labelledby="actions-title">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Next Steps</p>
+                    <h2 id="actions-title">处置建议</h2>
+                </div>
+            </div>
+            <ul class="card-list" th:if="${detail.result() != null}">
+                <li th:each="action : ${detail.result().actions()}">
+                    <strong th:text="${action['title'] ?: action['action'] ?: '人工排查步骤'}">检查 payment p95</strong>
+                    <span th:text="${action['priority'] ?: '建议人工确认后执行'}">P1</span>
+                </li>
+            </ul>
+            <p class="muted" th:if="${detail.result() == null}">Agent 正在生成建议。</p>
+        </article>
+    </section>
+
+    <section class="panel feedback-panel" aria-labelledby="feedback-title">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">Human Signal</p>
+                <h2 id="feedback-title">这次诊断有帮助吗？</h2>
+            </div>
+        </div>
+        <div class="feedback-actions">
+            <button type="button" class="button primary" data-feedback="HELPFUL">有帮助</button>
+            <button type="button" class="button ghost" data-feedback="NOT_HELPFUL">无帮助</button>
+            <span id="feedback-message" class="muted" role="status"></span>
+        </div>
+    </section>
+</main>
+<script th:src="@{/diagnosis.js}" defer></script>
+</body>
+</html>

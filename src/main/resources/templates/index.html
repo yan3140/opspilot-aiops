@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title th:text="${pageTitle}">OpsPilot</title>
+    <link rel="stylesheet" th:href="@{/app.css}">
+</head>
+<body>
+<main class="shell">
+    <section class="hero-card">
+        <p class="eyebrow">OpsPilot AIOps</p>
+        <h1>苹果风格的极简诊断<br>工作台</h1>
+        <p class="hero-copy">
+            从告警接入到证据采集、RAG 检索和 Agent 推理，把每一步变成清晰、克制、可恢复的诊断体验。
+        </p>
+        <div class="hero-actions">
+            <a class="button primary" href="/diagnoses/1">查看诊断详情示例</a>
+            <a class="button ghost" href="/api/v1/diagnoses/1">查看 JSON API</a>
+        </div>
+    </section>
+
+    <section id="diagnosis-list" class="panel" aria-labelledby="diagnosis-list-title">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">Live Incidents</p>
+                <h2 id="diagnosis-list-title">最近诊断</h2>
+            </div>
+            <span class="pill neutral">Task 11 Shell</span>
+        </div>
+        <div class="empty-state">
+            <p class="empty-title">工作台外壳已就绪</p>
+            <p>Task 11 先提供可演示页面结构；后续可以把这里接入分页诊断列表 API。</p>
+        </div>
+    </section>
+</main>
+</body>
+</html>

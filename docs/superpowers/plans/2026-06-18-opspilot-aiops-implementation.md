@@ -618,25 +618,33 @@ git commit -m "feat: stream resumable diagnosis progress"
 - Create: `src/main/resources/static/diagnosis.js`
 - Test: `src/test/java/com/opspilot/workbench/controller/WorkbenchControllerTest.java`
 
-- [ ] **Step 1: 写页面烟雾测试**
+- [x] **Step 1: 写页面烟雾测试**
 
 验证 `/` 返回 200，包含告警列表容器；`/diagnoses/{id}` 返回 200，包含状态、时间线、证据、引用、根因候选和处置建议区域；未知 ID 返回 404 页面。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `mvn -B -Dtest=WorkbenchControllerTest test`
 
 Expected: FAIL。
 
-- [ ] **Step 3: 实现无构建链工作台**
+- [x] **Step 3: 实现无构建链工作台**
 
 使用 Thymeleaf 服务端渲染和原生 `EventSource`。状态色仅作辅助，文本始终显示；诊断页将 evidence ID 与引用来源做可点击对应；移动端保持单列可读。前端不引入 Node 构建系统。
 
-- [ ] **Step 4: 运行测试并提交**
+- [x] **Step 4: 运行测试并提交**
 
 Run: `mvn -B -Dtest=WorkbenchControllerTest test`
 
 Expected: PASS。
+
+实际完成记录：
+
+- RED：`mvn -B -Dtest=WorkbenchControllerTest test`，首次失败于缺少 `WorkbenchController`；同时发现 Spring Boot 4 的 `@WebMvcTest` 包名应使用 `org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest`。
+- GREEN：`mvn -B -Dtest=WorkbenchControllerTest test`，结果 `Tests run: 3, Failures: 0, Errors: 0, Skipped: 0`。
+- Web 层回归：`mvn -B -Dtest=WorkbenchControllerTest,DiagnosisProgressControllerTest,DiagnosisFeedbackControllerTest,DiagnosisQueryControllerTest,AlertWebhookControllerTest,KnowledgeControllerTest test`，结果 `Tests run: 14, Failures: 0, Errors: 0, Skipped: 0`。
+- 非 Docker 回归：`mvn -B -Dtest=AiEmbeddingLocalConfigurationTest,PersistenceArchitectureTest,WorkbenchControllerTest,DiagnosisProgressControllerTest,KnowledgeControllerTest,DocumentParserTest,KnowledgeChunkerTest,KnowledgeDocumentServiceImplTest,KnowledgeRetrieverTest,EvidenceClientTest,KafkaErrorConfigurationTest,AlertAcceptedEventTest,OutboxEventEntityTest,OutboxPublisherServiceImplTest,DiagnosisFeedbackControllerTest,DiagnosisQueryControllerTest,DiagnosisTaskEntityTest,AgentDiagnosisEvaluationTest,AgentEvidenceQualityEvaluatorTest,AgentEvidenceRegistryTest,AgentOutputValidatorTest,AgentPromptFactoryTest,AlertProfileBuilderTest,DiagnosisStateMachineTest,DiagnosticSignalExtractorTest,HypothesisScorerTest,IncidentTimelineBuilderTest,RecommendedActionGeneratorTest,RootCauseHypothesisGeneratorTest,ToolPlanFactoryTest,DiagnosisToolRegistryTest,DiagnosisToolTest,AlertAcceptedConsumerServiceImplTest,DiagnosisFeedbackServiceImplTest,DiagnosisOrchestratorTest,WenwenResponsesAgentClientTest,AlertWebhookControllerTest,AlertFingerprintTest,TransientDatabaseRetryExecutorTest,AlertIngestionServiceImplTest,AlertPersistenceServiceImplTest,AlertSuppressionServiceImplTest test`，结果 `Tests run: 81, Failures: 0, Errors: 0, Skipped: 1`，跳过项为需显式开启的 Agent 评测集。
+- 视觉验证：本地以 `--server.port=18080 --spring.kafka.listener.auto-startup=false` 启动应用，使用 Edge/Playwright 检查桌面与移动端首页截图；确认标题断行、卡片留白、按钮换行和单列移动端布局可读。
 
 ```powershell
 git add src/main/java/com/opspilot/workbench src/main/resources/templates src/main/resources/static src/test/java/com/opspilot/workbench
