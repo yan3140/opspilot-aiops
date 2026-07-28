@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+    PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+    "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.opspilot.workbench.repository.WorkbenchQueryRepository">
+
+    <resultMap id="OverviewStatsMap" type="com.opspilot.workbench.dto.WorkbenchOverviewStats">
+        <constructor>
+            <arg column="total_today" javaType="java.lang.Long"/>
+            <arg column="running_count" javaType="java.lang.Long"/>
+            <arg column="succeeded_count" javaType="java.lang.Long"/>
+            <arg column="degraded_count" javaType="java.lang.Long"/>
+            <arg column="failed_count" javaType="java.lang.Long"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="DiagnosisListItemMap" type="com.opspilot.workbench.dto.DiagnosisListItemResponse">
+        <constructor>
+            <arg column="diagnosis_id" javaType="java.lang.Long"/>
+            <arg column="alert_id" javaType="java.lang.Long"/>
+            <arg column="service" javaType="java.lang.String"/>
+            <arg column="environment" javaType="java.lang.String"/>
+            <arg column="rule_name" javaType="java.lang.String"/>
+            <arg column="severity" javaType="java.lang.String"/>
+            <arg column="status" javaType="com.opspilot.diagnosis.dto.DiagnosisStatus"/>
+            <arg column="occurrence_count" javaType="java.lang.Long"/>
+            <arg column="created_at" javaType="java.time.Instant"/>
+            <arg column="last_seen_at" javaType="java.time.Instant"/>
+            <arg column="summary" javaType="java.lang.String"/>
+            <arg column="confidence" javaType="java.lang.Double"/>
+            <arg column="latest_progress_message" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="WorkbenchWhere">
+        <where>
+            <if test="query.service != null">
+                AND a.service = #{query.service}
+            </if>
+            <if test="query.environment != null">
+                AND a.environment = #{query.environment}
+            </if>
+            <if test="query.status != null">
+                AND dt.status = #{query.status}
+            </if>
+            <if test="query.keyword != null">
+                AND (
+                    lower(a.service) LIKE concat('%', lower(#{query.keyword}), '%')
+                    OR lower(a.rule_name) LIKE concat('%', lower(#{query.keyword}), '%')
+                    OR lower(a.labels::text) LIKE concat('%', lower(#{query.keyword}), '%')
+                )
+            </if>
+        </where>
+    </sql>
+
+    <select id="selectOverviewStats" resultMap="OverviewStatsMap">
+        SELECT
+            COUNT(*) FILTER (WHERE a.last_seen_at >= CURRENT_DATE) AS total_today,
+            COUNT(*) FILTER (WHERE dt.status IN ('PENDING', 'COLLECTING_EVIDENCE', 'RETRIEVING_KNOWLEDGE', 'REASONING')) AS running_count,
+            COUNT(*) FILTER (WHERE dt.status = 'SUCCEEDED') AS succeeded_count,
+            COUNT(*) FILTER (WHERE dt.status = 'DEGRADED') AS degraded_count,
+            COUNT(*) FILTER (WHERE dt.status = 'FAILED') AS failed_count
+        FROM diagnosis_task dt
+        JOIN alert a ON a.id = dt.alert_id
+        <include refid="WorkbenchWhere"/>
+    </select>
+
+    <select id="selectRecentDiagnoses" resultMap="DiagnosisListItemMap">
+        SELECT
+            dt.id AS diagnosis_id,
+            a.id AS alert_id,
+            a.service,
+            a.environment,
+            a.rule_name,
+            a.labels ->> 'severity' AS severity,
+            dt.status,
+            a.occurrence_count,
+            a.created_at,
+            a.last_seen_at,
+            dr.summary,
+            dr.confidence::float8 AS confidence,
+            latest_progress.payload ->> 'message' AS latest_progress_message
+        FROM diagnosis_task dt
+        JOIN alert a ON a.id = dt.alert_id
+        LEFT JOIN diagnosis_result dr ON dr.diagnosis_task_id = dt.id
+        LEFT JOIN LATERAL (
+            SELECT pe.payload
+            FROM progress_event pe
+            WHERE pe.diagnosis_task_id = dt.id
+            ORDER BY pe.sequence_number DESC
+            LIMIT 1
+        ) latest_progress ON TRUE
+        <include refid="WorkbenchWhere"/>
+        ORDER BY a.last_seen_at DESC, dt.id DESC
+        LIMIT #{query.limit}
+        OFFSET #{query.offset}
+    </select>
+</mapper>

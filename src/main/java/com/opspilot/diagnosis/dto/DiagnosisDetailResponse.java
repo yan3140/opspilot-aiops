@@ -1,6 +1,8 @@
 package com.opspilot.diagnosis.dto;
 
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 
@@ -14,6 +16,8 @@ public record DiagnosisDetailResponse(
     List<EvidenceView> evidence,
     List<ProgressView> progress
 ) {
+    private static final DateTimeFormatter DETAIL_TIME =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.of("Asia/Shanghai"));
 
     public DiagnosisDetailResponse {
         evidence = List.copyOf(evidence);
@@ -25,10 +29,26 @@ public record DiagnosisDetailResponse(
         String service,
         String environment,
         String ruleName,
+        String fingerprint,
+        Long occurrenceCount,
+        Instant createdAt,
+        Instant lastSeenAt,
         Map<String, String> labels
     ) {
         public AlertView {
             labels = Map.copyOf(labels);
+        }
+
+        public String severity() {
+            return labels.getOrDefault("severity", "unknown");
+        }
+
+        public String displayCreatedAt() {
+            return createdAt == null ? "N/A" : DETAIL_TIME.format(createdAt);
+        }
+
+        public String displayLastSeenAt() {
+            return lastSeenAt == null ? "N/A" : DETAIL_TIME.format(lastSeenAt);
         }
     }
 
@@ -55,6 +75,9 @@ public record DiagnosisDetailResponse(
         String content,
         Instant createdAt
     ) {
+        public String displayCreatedAt() {
+            return createdAt == null ? "N/A" : DETAIL_TIME.format(createdAt);
+        }
     }
 
     public record ProgressView(
@@ -65,6 +88,10 @@ public record DiagnosisDetailResponse(
     ) {
         public ProgressView {
             payload = Map.copyOf(payload);
+        }
+
+        public String displayCreatedAt() {
+            return createdAt == null ? "N/A" : DETAIL_TIME.format(createdAt);
         }
     }
 }

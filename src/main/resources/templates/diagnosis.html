@@ -2,138 +2,220 @@
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title th:text="|诊断 #${detail.diagnosisId()} · OpsPilot|">诊断详情 · OpsPilot</title>
+    <meta name="viewport" content="width=1280">
+    <title th:text="|${detail.alert().service()} / ${detail.alert().ruleName()} · OpsPilot|">
+        诊断详情 · OpsPilot
+    </title>
     <link rel="stylesheet" th:href="@{/app.css}">
 </head>
-<body th:attr="data-diagnosis-id=${detail.diagnosisId()}">
-<main class="shell detail-shell">
-    <nav class="topbar" aria-label="页面导航">
-        <a class="back-link" href="/">← 返回工作台</a>
-        <span class="pill" th:classappend="| status-${#strings.toLowerCase(detail.status().name())}|"
+<body class="ops-body" th:attr="data-diagnosis-id=${detail.diagnosisId()}">
+<main class="ops-shell diagnosis-shell">
+    <nav class="detail-command">
+        <a class="back-link" href="/">← Incident Queue</a>
+        <span class="status-badge" th:classappend="| status-${#strings.toLowerCase(detail.status().name())}|"
               th:text="${detail.status().name()}">SUCCEEDED</span>
     </nav>
 
-    <section class="hero-card compact">
-        <p class="eyebrow">Diagnosis</p>
-        <h1 th:text="|${detail.alert().service()} · ${detail.alert().ruleName()}|">checkout · HighLatency</h1>
-        <p class="hero-copy">
-            环境 <span th:text="${detail.alert().environment()}">prod</span>
-            · 告警 ID <span th:text="${detail.alert().alertId()}">7</span>
-            · 诊断 ID <span th:text="${detail.diagnosisId()}">42</span>
-        </p>
-        <p class="status-note" id="live-status-text"
-           th:text="${detail.failureReason() != null ? detail.failureReason() : '诊断状态已同步，实时进度将通过 SSE 自动追加。'}">
-            诊断状态已同步，实时进度将通过 SSE 自动追加。
-        </p>
-    </section>
-
-    <section class="grid">
-        <article class="panel timeline-card" aria-labelledby="progress-title">
-            <div class="section-heading">
-                <div>
-                    <p class="eyebrow">Realtime</p>
-                    <h2 id="progress-title">时间线</h2>
-                </div>
-                <span class="live-dot" aria-label="实时连接状态"></span>
-            </div>
-            <ol id="progress-timeline" class="timeline">
-                <li th:each="event : ${detail.progress()}" th:attr="data-sequence=${event.sequenceNumber()}">
-                    <span class="timeline-index" th:text="${event.sequenceNumber()}">1</span>
-                    <div>
-                        <strong th:text="${event.eventType()}">SUCCEEDED</strong>
-                        <p th:text="${event.payload()['message'] ?: event.eventType()}">诊断完成</p>
-                        <time th:text="${event.createdAt()}">2026-07-24T05:00:30Z</time>
-                    </div>
-                </li>
-            </ol>
-        </article>
-
-        <article id="root-causes-section" class="panel" aria-labelledby="root-causes-title">
-            <div class="section-heading">
-                <div>
-                    <p class="eyebrow">Reasoning</p>
-                    <h2 id="root-causes-title">根因候选</h2>
-                </div>
-            </div>
-            <p class="summary" th:if="${detail.result() != null}" th:text="${detail.result().summary()}">
-                checkout 延迟升高。
+    <header class="incident-hero">
+        <div>
+            <p class="kicker">Diagnosis #<span th:text="${detail.diagnosisId()}">42</span></p>
+            <h1 th:text="|${detail.alert().service()} / ${detail.alert().ruleName()}|">
+                checkout / CheckoutHighLatency
+            </h1>
+            <p class="hero-meta">
+                <span th:text="${detail.alert().environment()}">prod</span>
+                <span>·</span>
+                <span th:text="${detail.alert().severity()}">critical</span>
+                <span>·</span>
+                <span th:text="|alert #${detail.alert().alertId()}|">alert #7</span>
+                <span>·</span>
+                <span th:text="|${detail.alert().occurrenceCount()} occurrences|">3 occurrences</span>
             </p>
-            <ul class="card-list" th:if="${detail.result() != null}">
-                <li th:each="cause : ${detail.result().rootCauses()}">
-                    <strong th:text="${cause['title'] ?: cause['name'] ?: '候选根因'}">候选根因</strong>
-                    <span th:if="${cause['score'] != null}" th:text="|置信度 ${cause['score']}|">置信度 0.86</span>
-                </li>
-            </ul>
-            <p class="muted" th:if="${detail.result() == null}">结论仍在生成中。</p>
-        </article>
-
-        <article id="evidence-section" class="panel wide" aria-labelledby="evidence-title">
-            <div class="section-heading">
-                <div>
-                    <p class="eyebrow">Evidence</p>
-                    <h2 id="evidence-title">证据</h2>
-                </div>
-            </div>
-            <div class="evidence-list">
-                <section th:each="evidence : ${detail.evidence()}" class="evidence-card"
-                         th:id="|evidence-${evidence.sequenceNumber()}|">
-                    <span class="pill neutral" th:text="|E-${evidence.sequenceNumber()} · ${evidence.sourceType()}|">
-                        E-1 · metric
-                    </span>
-                    <h3 th:text="${evidence.sourceReference()}">prometheus:checkout_latency_p95</h3>
-                    <p th:text="${evidence.content()}">p95 latency &gt; 900ms</p>
-                    <time th:text="${evidence.createdAt()}">2026-07-24T05:00:00Z</time>
-                </section>
-            </div>
-        </article>
-
-        <article id="citations-section" class="panel" aria-labelledby="citations-title">
-            <div class="section-heading">
-                <div>
-                    <p class="eyebrow">Citations</p>
-                    <h2 id="citations-title">引用</h2>
-                </div>
-            </div>
-            <ul class="link-list" th:if="${detail.result() != null}">
-                <li th:each="citation : ${detail.result().citations()}">
-                    <a th:href="|#evidence-${#strings.replace(citation['evidenceId'] ?: 'E-0', 'E-', '')}|"
-                       th:text="${citation['evidenceId'] ?: 'Evidence'}">E-1</a>
-                    <span th:text="${citation['source'] ?: citation['reference'] ?: '未标注来源'}">runbook</span>
-                </li>
-            </ul>
-            <p class="muted" th:if="${detail.result() == null}">暂未生成引用。</p>
-        </article>
-
-        <article id="actions-section" class="panel" aria-labelledby="actions-title">
-            <div class="section-heading">
-                <div>
-                    <p class="eyebrow">Next Steps</p>
-                    <h2 id="actions-title">处置建议</h2>
-                </div>
-            </div>
-            <ul class="card-list" th:if="${detail.result() != null}">
-                <li th:each="action : ${detail.result().actions()}">
-                    <strong th:text="${action['title'] ?: action['action'] ?: '人工排查步骤'}">检查 payment p95</strong>
-                    <span th:text="${action['priority'] ?: '建议人工确认后执行'}">P1</span>
-                </li>
-            </ul>
-            <p class="muted" th:if="${detail.result() == null}">Agent 正在生成建议。</p>
-        </article>
-    </section>
-
-    <section class="panel feedback-panel" aria-labelledby="feedback-title">
-        <div class="section-heading">
-            <div>
-                <p class="eyebrow">Human Signal</p>
-                <h2 id="feedback-title">这次诊断有帮助吗？</h2>
-            </div>
         </div>
-        <div class="feedback-actions">
-            <button type="button" class="button primary" data-feedback="HELPFUL">有帮助</button>
-            <button type="button" class="button ghost" data-feedback="NOT_HELPFUL">无帮助</button>
-            <span id="feedback-message" class="muted" role="status"></span>
+        <div class="confidence-chip" th:if="${detail.result() != null}">
+            <span>Confidence</span>
+            <strong th:text="${detail.result().confidence() == null ? 'N/A' : detail.result().confidence()}">0.86</strong>
         </div>
+    </header>
+
+    <section class="diagnosis-layout">
+        <div class="main-column">
+            <article class="ops-panel analysis-panel" aria-labelledby="analysis-title">
+                <div class="panel-title">
+                    <div>
+                        <p class="kicker">AI Analysis</p>
+                        <h2 id="analysis-title">诊断结论</h2>
+                    </div>
+                    <span class="ai-orb"></span>
+                </div>
+                <p class="analysis-summary" th:if="${detail.result() != null}" th:text="${detail.result().summary()}">
+                    checkout 延迟升高，疑似下游支付接口变慢。
+                </p>
+                <p class="analysis-summary muted" th:if="${detail.result() == null}">
+                    AI 正在等待足够证据，诊断结论尚未生成。
+                </p>
+                <p class="reason-note" th:if="${detail.failureReason() != null}" th:text="${detail.failureReason()}">
+                    降级原因
+                </p>
+                <div class="confidence-bar" th:if="${detail.result() != null && detail.result().confidence() != null}">
+                    <span th:style="|width:${detail.result().confidence() * 100}%|"></span>
+                </div>
+            </article>
+
+            <article id="root-causes-section" class="ops-panel" aria-labelledby="root-causes-title">
+                <div class="panel-title">
+                    <div>
+                        <p class="kicker">Reasoning</p>
+                        <h2 id="root-causes-title">根因候选</h2>
+                    </div>
+                </div>
+                <ol class="rank-list" th:if="${detail.result() != null && !detail.result().rootCauses().isEmpty()}">
+                    <li th:each="cause, iter : ${detail.result().rootCauses()}">
+                        <span class="rank" th:text="${iter.index + 1}">1</span>
+                        <div>
+                            <strong th:text="${cause['title'] ?: cause['name'] ?: '候选根因'}">支付接口响应慢</strong>
+                            <p th:text="${cause['description'] ?: cause['reason'] ?: '该候选由指标、日志和知识库证据共同支持。'}">
+                                根因说明
+                            </p>
+                        </div>
+                        <em th:if="${cause['score'] != null}" th:text="${cause['score']}">0.86</em>
+                    </li>
+                </ol>
+                <p class="muted" th:if="${detail.result() == null || detail.result().rootCauses().isEmpty()}">
+                    暂无根因候选。
+                </p>
+            </article>
+
+            <article id="evidence-section" class="ops-panel" aria-labelledby="evidence-title">
+                <div class="panel-title">
+                    <div>
+                        <p class="kicker">Evidence Trail</p>
+                        <h2 id="evidence-title">证据链</h2>
+                    </div>
+                    <span class="subtle" th:text="|${detail.evidence().size()} evidence|">0 evidence</span>
+                </div>
+                <div class="evidence-trail">
+                    <details th:each="evidence : ${detail.evidence()}" class="evidence-card"
+                             th:id="|evidence-${evidence.sequenceNumber()}|" open>
+                        <summary>
+                            <span class="evidence-id" th:text="|E-${evidence.sequenceNumber()}|">E-1</span>
+                            <strong th:text="${evidence.sourceType()}">metric</strong>
+                            <em th:text="${evidence.sourceReference()}">prometheus</em>
+                        </summary>
+                        <pre th:text="${evidence.content()}">p95 latency &gt; 900ms</pre>
+                        <time th:text="${evidence.displayCreatedAt()}">2026-07-24 13:00:00</time>
+                    </details>
+                </div>
+            </article>
+
+            <article id="actions-section" class="ops-panel" aria-labelledby="actions-title">
+                <div class="panel-title">
+                    <div>
+                        <p class="kicker">Recommended Actions</p>
+                        <h2 id="actions-title">人工处置建议</h2>
+                    </div>
+                </div>
+                <ul class="action-list" th:if="${detail.result() != null && !detail.result().actions().isEmpty()}">
+                    <li th:each="action : ${detail.result().actions()}">
+                        <span class="priority" th:text="${action['priority'] ?: 'P2'}">P1</span>
+                        <div>
+                            <strong th:text="${action['title'] ?: action['action'] ?: '人工排查步骤'}">
+                                检查 payment p95
+                            </strong>
+                            <p th:text="${action['description'] ?: '请人工确认后执行，不由 Agent 自动修改生产环境。'}">
+                                建议说明
+                            </p>
+                        </div>
+                    </li>
+                </ul>
+                <p class="muted" th:if="${detail.result() == null || detail.result().actions().isEmpty()}">
+                    Agent 尚未生成处置建议。
+                </p>
+            </article>
+        </div>
+
+        <aside class="side-column">
+            <article id="alert-context" class="ops-panel" aria-labelledby="alert-context-title">
+                <div class="panel-title">
+                    <div>
+                        <p class="kicker">Alert Context</p>
+                        <h2 id="alert-context-title">告警上下文</h2>
+                    </div>
+                </div>
+                <dl class="meta-grid stacked">
+                    <div><dt>Service</dt><dd th:text="${detail.alert().service()}">checkout</dd></div>
+                    <div><dt>Environment</dt><dd th:text="${detail.alert().environment()}">prod</dd></div>
+                    <div><dt>Rule</dt><dd th:text="${detail.alert().ruleName()}">HighLatency</dd></div>
+                    <div><dt>Fingerprint</dt><dd class="mono" th:text="${detail.alert().fingerprint()}">fingerprint</dd></div>
+                    <div><dt>First seen</dt><dd th:text="${detail.alert().displayCreatedAt()}">time</dd></div>
+                    <div><dt>Last seen</dt><dd th:text="${detail.alert().displayLastSeenAt()}">time</dd></div>
+                </dl>
+                <div class="label-cloud">
+                    <span th:each="label : ${detail.alert().labels()}"
+                          th:text="|${label.key}=${label.value}|">severity=critical</span>
+                </div>
+            </article>
+
+            <article class="ops-panel" aria-labelledby="progress-title">
+                <div class="panel-title">
+                    <div>
+                        <p class="kicker">Live Timeline</p>
+                        <h2 id="progress-title">实时进度</h2>
+                    </div>
+                    <span class="live-dot" aria-label="实时连接状态"></span>
+                </div>
+                <ol id="progress-timeline" class="live-timeline">
+                    <li th:each="event : ${detail.progress()}" th:attr="data-sequence=${event.sequenceNumber()}">
+                        <span></span>
+                        <div>
+                            <strong th:text="${event.eventType()}">SUCCEEDED</strong>
+                            <p th:text="${event.payload()['message'] ?: event.eventType()}">诊断完成</p>
+                            <time th:text="${event.displayCreatedAt()}">time</time>
+                        </div>
+                    </li>
+                </ol>
+                <p id="live-status-text" class="muted">
+                    SSE 已接入，后续进度会实时追加。
+                </p>
+            </article>
+
+            <article id="citations-section" class="ops-panel" aria-labelledby="citations-title">
+                <div class="panel-title">
+                    <div>
+                        <p class="kicker">Citation Map</p>
+                        <h2 id="citations-title">引用映射</h2>
+                    </div>
+                </div>
+                <ul class="citation-list" th:if="${detail.result() != null && !detail.result().citations().isEmpty()}">
+                    <li th:each="citation : ${detail.result().citations()}">
+                        <a th:href="|#evidence-${#strings.replace(citation['evidenceId'] ?: 'E-0', 'E-', '')}|"
+                           th:attr="data-evidence-target=${#strings.replace(citation['evidenceId'] ?: 'E-0', 'E-', '')}"
+                           th:text="${citation['evidenceId'] ?: 'Evidence'}">E-1</a>
+                        <span th:text="${citation['source'] ?: citation['reference'] ?: '未标注来源'}">
+                            runbook
+                        </span>
+                    </li>
+                </ul>
+                <p class="muted" th:if="${detail.result() == null || detail.result().citations().isEmpty()}">
+                    暂无引用映射。
+                </p>
+            </article>
+
+            <article class="ops-panel feedback-panel" aria-labelledby="feedback-title">
+                <div class="panel-title">
+                    <div>
+                        <p class="kicker">Human Signal</p>
+                        <h2 id="feedback-title">反馈</h2>
+                    </div>
+                </div>
+                <textarea id="feedback-comment" maxlength="500" placeholder="可选：告诉我这次诊断哪里准、哪里不准"></textarea>
+                <div class="feedback-actions">
+                    <button type="button" class="ghost-action" data-feedback="NOT_HELPFUL">无帮助</button>
+                    <button type="button" class="primary-action button-like" data-feedback="HELPFUL">有帮助</button>
+                </div>
+                <p id="feedback-message" class="muted" role="status"></p>
+            </article>
+        </aside>
     </section>
 </main>
 <script th:src="@{/diagnosis.js}" defer></script>

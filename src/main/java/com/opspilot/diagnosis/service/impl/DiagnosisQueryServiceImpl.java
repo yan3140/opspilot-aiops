@@ -57,6 +57,10 @@ public class DiagnosisQueryServiceImpl implements DiagnosisQueryService {
                 alert.service(),
                 alert.environment(),
                 alert.ruleName(),
+                alert.fingerprint(),
+                alert.occurrenceCount(),
+                alert.createdAt(),
+                alert.lastSeenAt(),
                 alert.labels()
             ),
             resultRepository.selectByDiagnosisTaskId(task.id()).map(this::resultView).orElse(null),

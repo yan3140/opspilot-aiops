@@ -2,36 +2,151 @@
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=1280">
     <title th:text="${pageTitle}">OpsPilot</title>
     <link rel="stylesheet" th:href="@{/app.css}">
 </head>
-<body>
-<main class="shell">
-    <section class="hero-card">
-        <p class="eyebrow">OpsPilot AIOps</p>
-        <h1>苹果风格的极简诊断<br>工作台</h1>
-        <p class="hero-copy">
-            从告警接入到证据采集、RAG 检索和 Agent 推理，把每一步变成清晰、克制、可恢复的诊断体验。
-        </p>
-        <div class="hero-actions">
-            <a class="button primary" href="/diagnoses/1">查看诊断详情示例</a>
-            <a class="button ghost" href="/api/v1/diagnoses/1">查看 JSON API</a>
+<body class="ops-body">
+<main class="ops-shell">
+    <header class="command-bar">
+        <div>
+            <p class="kicker">OpsPilot</p>
+            <h1>Incident Command Center</h1>
         </div>
+        <form class="command-filters" method="get" action="/">
+            <label>
+                <span>Search</span>
+                <input name="keyword" placeholder="service / rule / label" th:value="${query.keyword()}">
+            </label>
+            <label>
+                <span>Env</span>
+                <input name="environment" placeholder="prod" th:value="${query.environment()}">
+            </label>
+            <label>
+                <span>Status</span>
+                <select name="status">
+                    <option value="">ALL</option>
+                    <option value="PENDING" th:selected="${query.status()?.name() == 'PENDING'}">PENDING</option>
+                    <option value="COLLECTING_EVIDENCE" th:selected="${query.status()?.name() == 'COLLECTING_EVIDENCE'}">COLLECTING</option>
+                    <option value="RETRIEVING_KNOWLEDGE" th:selected="${query.status()?.name() == 'RETRIEVING_KNOWLEDGE'}">RAG</option>
+                    <option value="REASONING" th:selected="${query.status()?.name() == 'REASONING'}">REASONING</option>
+                    <option value="SUCCEEDED" th:selected="${query.status()?.name() == 'SUCCEEDED'}">SUCCEEDED</option>
+                    <option value="DEGRADED" th:selected="${query.status()?.name() == 'DEGRADED'}">DEGRADED</option>
+                    <option value="FAILED" th:selected="${query.status()?.name() == 'FAILED'}">FAILED</option>
+                </select>
+            </label>
+            <button class="icon-button" type="submit">Filter</button>
+        </form>
+    </header>
+
+    <section id="stat-strip" class="stat-strip" aria-label="诊断统计">
+        <article class="stat-card">
+            <span>Today alerts</span>
+            <strong th:text="${overview.totalToday()}">0</strong>
+        </article>
+        <article class="stat-card running">
+            <span>Running</span>
+            <strong th:text="${overview.runningCount()}">0</strong>
+        </article>
+        <article class="stat-card success">
+            <span>Succeeded</span>
+            <strong th:text="${overview.succeededCount()}">0</strong>
+        </article>
+        <article class="stat-card warning">
+            <span>Degraded</span>
+            <strong th:text="${overview.degradedCount()}">0</strong>
+        </article>
+        <article class="stat-card danger">
+            <span>Failed</span>
+            <strong th:text="${overview.failedCount()}">0</strong>
+        </article>
     </section>
 
-    <section id="diagnosis-list" class="panel" aria-labelledby="diagnosis-list-title">
-        <div class="section-heading">
-            <div>
-                <p class="eyebrow">Live Incidents</p>
-                <h2 id="diagnosis-list-title">最近诊断</h2>
+    <section class="workbench-grid">
+        <article class="ops-panel queue-panel" aria-labelledby="queue-title">
+            <div class="panel-title">
+                <div>
+                    <p class="kicker">Diagnosis Queue</p>
+                    <h2 id="queue-title">最近诊断</h2>
+                </div>
+                <span class="subtle" th:text="|${overview.items().size()} items|">0 items</span>
             </div>
-            <span class="pill neutral">Task 11 Shell</span>
-        </div>
-        <div class="empty-state">
-            <p class="empty-title">工作台外壳已就绪</p>
-            <p>Task 11 先提供可演示页面结构；后续可以把这里接入分页诊断列表 API。</p>
-        </div>
+
+            <div id="diagnosis-list" class="diagnosis-list" th:if="${!overview.items().isEmpty()}">
+                <a class="diagnosis-row"
+                   th:each="item, iter : ${overview.items()}"
+                   th:classappend="${iter.index == 0} ? ' selected'"
+                   th:href="@{/diagnoses/{id}(id=${item.diagnosisId()})}">
+                    <span class="row-accent" th:classappend="| status-${#strings.toLowerCase(item.status().name())}|"></span>
+                    <span class="row-main">
+                        <strong th:text="${item.service()}">checkout</strong>
+                        <em th:text="${item.ruleName()}">CheckoutHighLatency</em>
+                        <small th:text="|${item.environment()} · ${item.displaySeverity()} · ${item.occurrenceCount()} occurrences|">
+                            prod · critical
+                        </small>
+                    </span>
+                    <span class="row-meta">
+                        <span class="status-badge" th:classappend="| status-${#strings.toLowerCase(item.status().name())}|"
+                              th:text="${item.status().name()}">SUCCEEDED</span>
+                        <small th:text="${item.displayLastSeenAt()}">07-24 13:00</small>
+                    </span>
+                </a>
+            </div>
+
+            <div id="diagnosis-list" class="empty-board" th:if="${overview.items().isEmpty()}">
+                <strong>暂无诊断任务</strong>
+                <p>当 AlertManager Webhook 接入告警后，诊断任务会出现在这里。</p>
+            </div>
+        </article>
+
+        <aside id="diagnosis-preview" class="ops-panel preview-panel" th:if="${overview.selected() != null}">
+            <div class="panel-title">
+                <div>
+                    <p class="kicker">Selected Incident</p>
+                    <h2 th:text="|${overview.selected().service()} / ${overview.selected().ruleName()}|">
+                        checkout / CheckoutHighLatency
+                    </h2>
+                </div>
+                <span class="status-badge" th:classappend="| status-${#strings.toLowerCase(overview.selected().status().name())}|"
+                      th:text="${overview.selected().status().name()}">SUCCEEDED</span>
+            </div>
+
+            <div class="ai-summary-card">
+                <span class="ai-orb"></span>
+                <div>
+                    <p class="kicker">AI Summary</p>
+                    <strong th:text="${overview.selected().displaySummary()}">checkout 延迟升高</strong>
+                </div>
+            </div>
+
+            <dl class="meta-grid">
+                <div>
+                    <dt>Alert</dt>
+                    <dd th:text="${overview.selected().alertId()}">7</dd>
+                </div>
+                <div>
+                    <dt>Diagnosis</dt>
+                    <dd th:text="${overview.selected().diagnosisId()}">42</dd>
+                </div>
+                <div>
+                    <dt>Confidence</dt>
+                    <dd th:text="${overview.selected().confidence() == null ? 'N/A' : overview.selected().confidence()}">0.86</dd>
+                </div>
+                <div>
+                    <dt>Latest progress</dt>
+                    <dd th:text="${overview.selected().displayProgress()}">诊断完成</dd>
+                </div>
+            </dl>
+
+            <a class="primary-action" th:href="@{/diagnoses/{id}(id=${overview.selected().diagnosisId()})}">
+                Open full diagnosis
+            </a>
+        </aside>
+
+        <aside id="diagnosis-preview" class="ops-panel preview-panel empty-board" th:if="${overview.selected() == null}">
+            <strong>选择一条诊断查看预览</strong>
+            <p>暂无可预览的 AI 诊断结果。</p>
+        </aside>
     </section>
 </main>
 </body>

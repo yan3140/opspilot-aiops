@@ -82,6 +82,10 @@ public class AlertEntity {
         return lastSeenAt;
     }
 
+    public long occurrenceCount() {
+        return occurrenceCount;
+    }
+
     public void recordDuplicate() {
         occurrenceCount++;
         lastSeenAt = Instant.now();

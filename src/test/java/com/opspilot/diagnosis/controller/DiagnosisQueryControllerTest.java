@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.opspilot.diagnosis.dto.DiagnosisDetailResponse;
 import com.opspilot.diagnosis.dto.DiagnosisStatus;
 import com.opspilot.diagnosis.service.DiagnosisQueryService;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -39,6 +40,10 @@ class DiagnosisQueryControllerTest {
                 "checkout",
                 "prod",
                 "HighLatency",
+                "fingerprint-api-test",
+                2L,
+                Instant.parse("2026-07-24T04:58:00Z"),
+                Instant.parse("2026-07-24T05:00:00Z"),
                 Map.of("severity", "critical")
             ),
             new DiagnosisDetailResponse.ResultView(

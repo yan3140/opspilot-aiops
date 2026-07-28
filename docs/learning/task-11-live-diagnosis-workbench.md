@@ -1,314 +1,352 @@
-# Task 11 学习报告：简洁诊断工作台
+# Task 11 学习报告：桌面端 AI 诊断工作台
 
 ## 5.1 阶段目标
 
-本阶段解决的问题是：OpsPilot 已经有告警接入、可靠事件、诊断任务、证据采集、RAG 检索、Agent 诊断、SSE 进度流和详情 API，但还缺一个能给人看的工作台。没有页面时，演示只能靠 curl、数据库查询和测试日志；这对学习和求职展示都不直观。
+本阶段解决的问题是：OpsPilot 已经具备告警接入、事件落库、诊断任务、证据采集、RAG、Agent 分析和 SSE 实时进度，但用户还缺一个能直接观察完整诊断链路的网页工作台。
 
-Task 11 位于完整链路的展示层：
+Task 11 位于端到端链路的展示层：
 
 1. Task 4–5 保证告警可靠进入系统。
-2. Task 6–9 负责诊断任务、证据、RAG 和 Agent 结论。
-3. Task 10 提供实时进度、详情查询和反馈 API。
-4. Task 11 用服务端渲染页面把这些能力组织成“用户能看懂”的工作台。
+2. Task 6–9 生成诊断任务、证据和 AI 结论。
+3. Task 10 提供实时进度、详情查询和反馈接口。
+4. Task 11 把这些能力组织成一个桌面端 Incident Command Center。
 
-本阶段输入是 `DiagnosisQueryService.detail` 返回的 `DiagnosisDetailResponse`，以及 Task 10 的 SSE `/api/v1/diagnoses/{id}/events`；输出是首页、诊断详情页、404 页面和少量原生 JavaScript 交互。
+本阶段输入是数据库中的 `alert`、`diagnosis_task`、`diagnosis_result`、`progress_event` 等表，以及 `DiagnosisQueryService.detail(id)` 返回的详情 DTO。输出是 `/` 首页工作台、`/diagnoses/{id}` 详情页、CSS/JS 交互和页面级测试。
+
+本阶段只做桌面网页端，不做移动端。原因是当前项目首先需要一个可演示、可讲解、信息密度足够的浏览器工作台，移动端会放到后续优化。
 
 ## 5.2 完成内容
 
 新增或修改的关键文件：
 
-- `pom.xml`：新增 `spring-boot-starter-thymeleaf`。
-- `src/main/java/com/opspilot/workbench/controller/WorkbenchController.java`：工作台页面入口。
-- `src/main/resources/templates/index.html`：首页工作台壳。
-- `src/main/resources/templates/diagnosis.html`：诊断详情页。
-- `src/main/resources/templates/error/404.html`：未知诊断的 404 页面。
-- `src/main/resources/static/app.css`：苹果风格的极简视觉系统。
-- `src/main/resources/static/diagnosis.js`：原生 `EventSource` 订阅进度流，原生 `fetch` 提交反馈。
-- `src/test/java/com/opspilot/workbench/controller/WorkbenchControllerTest.java`：页面 smoke test。
+- `docs/frontend/task-11-workbench-redesign.md`：桌面端前端完整实现方案。
+- `src/main/java/com/opspilot/workbench/controller/WorkbenchController.java`：首页和详情页入口。
+- `src/main/java/com/opspilot/workbench/service/WorkbenchQueryService.java`：首页工作台查询接口。
+- `src/main/java/com/opspilot/workbench/service/impl/WorkbenchQueryServiceImpl.java`：首页查询实现。
+- `src/main/java/com/opspilot/workbench/repository/WorkbenchQueryRepository.java`：MyBatis 查询仓储。
+- `src/main/resources/mapper/workbench/WorkbenchQueryRepository.xml`：首页统计和诊断列表多表 SQL。
+- `src/main/java/com/opspilot/workbench/dto/*`：首页列表、统计和查询 DTO。
+- `src/main/java/com/opspilot/diagnosis/dto/DiagnosisDetailResponse.java`：扩展详情页需要的告警上下文展示字段。
+- `src/main/java/com/opspilot/alert/entity/AlertEntity.java`：补充 `occurrenceCount()` 读取方法。
+- `src/main/resources/templates/index.html`：桌面端 Incident Command Center 首页。
+- `src/main/resources/templates/diagnosis.html`：AI 诊断详情页。
+- `src/main/resources/static/app.css`：深色开发者工具风格视觉系统。
+- `src/main/resources/static/diagnosis.js`：SSE 进度追加、证据高亮、反馈提交。
+- `src/test/java/com/opspilot/workbench/controller/WorkbenchControllerTest.java`：工作台页面测试。
+- `src/test/java/com/opspilot/diagnosis/controller/DiagnosisQueryControllerTest.java`：适配详情 DTO 变更。
 
-本阶段没有引入 Node、React、Vue、Vite 或前端打包链。原因是当前项目优先做可演示纵向闭环，页面复杂度还不需要 SPA；服务端渲染更小巧，也更符合“模块化单体 + 学习项目”的阶段目标。
+核心可观察结果：
 
-首页目前是工作台外壳与最近诊断容器，暂未接入分页列表 API。诊断详情页已经渲染状态、时间线、证据、引用、根因候选、处置建议和反馈入口。
+- 首页展示真实诊断队列、统计卡片、搜索/环境/状态筛选和右侧预览。
+- 详情页展示告警上下文、AI 分析、根因候选、证据链、引用映射、实时进度和反馈区。
+- 无 AI 结果时明确显示等待证据或尚未生成，不伪造诊断结论。
+- 时间展示统一为北京时间，而不是直接暴露原始 ISO 字符串。
+
+未包含内容：
+
+- 移动端响应式：本阶段明确延期。
+- React/Vue/Vite：当前 SSR + 原生 JS 足够支撑学习展示，减少前端构建复杂度。
+- 自动执行修复：OpsPilot 当前只给人工处置建议，避免“误操作生产”的危险暗示。
+- 复杂图表：Task12/13 做故障演示和可观测性时再引入更合适。
 
 ## 5.3 执行流程
 
-打开首页：
+首页请求流程：
 
-1. 浏览器请求 `GET /`。
-2. `WorkbenchController.home` 设置 `pageTitle`。
-3. Thymeleaf 渲染 `templates/index.html`。
-4. 浏览器加载 `/app.css`。
-5. 用户看到极简工作台壳和最近诊断容器。
+1. 浏览器请求 `GET /`，可带 `service`、`environment`、`status`、`keyword` query 参数。
+2. `WorkbenchController.home` 将参数封装为 `DiagnosisListQuery`。
+3. `WorkbenchQueryServiceImpl.overview` 调用 `WorkbenchQueryRepository`。
+4. MyBatis XML 查询统计和最近诊断列表。
+5. Controller 把 `overview` 和 `query` 放入 Model。
+6. Thymeleaf 渲染 `templates/index.html`。
+7. 浏览器加载 `app.css`，形成桌面端工作台。
 
-打开诊断详情页：
+详情页请求流程：
 
 1. 浏览器请求 `GET /diagnoses/{diagnosisId}`。
-2. `WorkbenchController.diagnosis` 调用 `DiagnosisQueryService.detail(diagnosisId)`。
-3. 如果诊断存在，Thymeleaf 渲染 `templates/diagnosis.html`。
-4. 页面把 `diagnosisId` 写入 `body[data-diagnosis-id]`。
-5. 浏览器加载 `/diagnosis.js`。
-6. `diagnosis.js` 创建 `EventSource('/api/v1/diagnoses/{id}/events')`。
-7. 后端每产生一条进度事件，前端把它追加到 `#progress-timeline`。
-8. 用户点击“有帮助/无帮助”，前端用 `fetch` 调用 Task 10 的反馈 API。
-9. 如果诊断不存在，Controller 返回 `templates/error/404.html`，HTTP 状态为 404。
+2. `WorkbenchController.diagnosis` 调用 `DiagnosisQueryService.detail(id)`。
+3. `DiagnosisQueryServiceImpl` 聚合诊断任务、告警、结果、证据和进度。
+4. Thymeleaf 渲染 `templates/diagnosis.html`。
+5. `diagnosis.js` 从 `body[data-diagnosis-id]` 获取诊断 ID。
+6. JS 建立 `EventSource('/api/v1/diagnoses/{id}/events')`。
+7. 新进度事件追加到 `#progress-timeline`，并加 `is-new` 入场动效。
+8. 用户点击 citation 时，高亮对应 evidence。
+9. 用户提交反馈时，JS 调用 `/api/v1/diagnoses/{id}/feedback`。
 
 ```mermaid
 sequenceDiagram
     participant Browser as Browser
-    participant Page as WorkbenchController
-    participant Query as DiagnosisQueryService
-    participant Template as Thymeleaf
+    participant Workbench as WorkbenchController
+    participant WQ as WorkbenchQueryServiceImpl
+    participant Repo as WorkbenchQueryRepository XML
+    participant DQ as DiagnosisQueryService
     participant SSE as DiagnosisProgressController
     participant Feedback as DiagnosisFeedbackController
 
-    Browser->>Page: GET /diagnoses/{id}
-    Page->>Query: detail(id)
-    Query-->>Page: DiagnosisDetailResponse
-    Page->>Template: render diagnosis.html
-    Template-->>Browser: HTML + CSS + diagnosis.js
+    Browser->>Workbench: GET /
+    Workbench->>WQ: overview(query)
+    WQ->>Repo: stats + recent diagnoses
+    Repo-->>WQ: WorkbenchOverview
+    WQ-->>Workbench: DTO
+    Workbench-->>Browser: index.html
+
+    Browser->>Workbench: GET /diagnoses/{id}
+    Workbench->>DQ: detail(id)
+    DQ-->>Workbench: DiagnosisDetailResponse
+    Workbench-->>Browser: diagnosis.html + diagnosis.js
     Browser->>SSE: EventSource /api/v1/diagnoses/{id}/events
     SSE-->>Browser: diagnosis-progress events
-    Browser->>Feedback: POST /api/v1/diagnoses/{id}/feedback
+    Browser->>Feedback: POST feedback
     Feedback-->>Browser: ApiResponse
 ```
 
-线程切换方面，页面首屏是普通 Spring MVC 请求；SSE 是浏览器保持的长连接；反馈是独立的 POST 请求。
+事务边界：Task 11 本身主要是查询和渲染，不新开写事务。反馈写入沿用 Task10 的反馈服务。线程切换：普通页面请求走 Spring MVC servlet 线程；SSE 是长连接读取进度事件；前端 JS 在浏览器事件循环中追加 DOM。
 
 ## 5.4 核心知识点
 
-### Thymeleaf 是什么
+### Spring MVC 分层
 
-Thymeleaf 是 Java 生态中常用的服务端模板引擎。Controller 返回模板名，模板中通过 `th:text`、`th:each`、`th:href` 等属性把后端 Model 渲染成 HTML。
+Spring MVC 是本项目统一的 Web 分层方式。Controller 只处理 HTTP 参数和 Model，业务查询放在 ServiceImpl，数据库访问放在 Repository。
 
-本项目选择 Thymeleaf，是因为 Task 11 只需要轻量工作台，不需要复杂前端状态管理。它让页面可以直接消费后端 DTO，避免引入 Node 构建系统和前后端分离部署复杂度。
+本阶段对应位置：
 
-### 服务端渲染和前端 SPA 的区别
+- Controller：`WorkbenchController`
+- Service 接口：`WorkbenchQueryService`
+- ServiceImpl：`WorkbenchQueryServiceImpl`
+- Repository：`WorkbenchQueryRepository`
+- Mapper XML：`WorkbenchQueryRepository.xml`
 
-服务端渲染的首屏 HTML 由后端生成，浏览器拿到后就能展示。SPA 通常先加载 JavaScript bundle，再调用 API 拉数据。Task 11 选择服务端渲染，优点是简单、稳定、便于测试；缺点是复杂交互能力不如 SPA。
+如果把 SQL 或复杂查询逻辑写在 Controller，页面会很快变成“模板脚本混合物”，后续筛选、统计、分页都难维护。
 
-当前项目的策略是：首屏结构服务端渲染，实时进度和反馈用一点原生 JS 增强。这叫渐进增强：没有 JavaScript 时页面仍能看基础诊断详情，有 JavaScript 时获得实时更新。
+### 为什么首页使用 MyBatis XML
 
-### EventSource 在页面中的作用
+首页查询不是简单单表 CRUD，它需要关联 `diagnosis_task`、`alert`、`diagnosis_result` 和 `progress_event`，还要做统计、筛选和 latest progress 子查询。按项目规则，这类查询使用 MyBatis XML 更合适。
 
-Task 10 已经提供 SSE API。Task 11 的 `diagnosis.js` 只负责连接它：
+MyBatis-Plus 更适合单表 CRUD 和简单条件查询。这里如果硬用 Wrapper 拼复杂 join，可读性会明显变差，也难表达 lateral latest progress 这类 SQL。
 
-- 从 `body.dataset.diagnosisId` 读取诊断 ID。
-- 创建 `new EventSource('/api/v1/diagnoses/{id}/events')`。
-- 监听 `diagnosis-progress` 事件。
-- 把新事件追加到时间线。
+### Thymeleaf 的角色
 
-这样前端没有重新实现诊断状态机，只是展示服务端事实。
+Thymeleaf 负责把后端 DTO 渲染为 HTML。它适合当前阶段，因为页面主要是读多写少的工作台，服务端一次渲染即可把首屏内容交给浏览器。
 
-### 为什么状态色只能辅助
+与 SPA 相比，SSR 的优势是更简单、更容易测试、不需要 Node 构建链。缺点是复杂交互不如 React/Vue 方便。OpsPilot 当前选择 SSR + 少量原生 JS，是“一月项目”的合适取舍。
 
-计划要求“状态色仅作辅助，文本始终显示”。这是可访问性要求。只用绿色、红色、橙色表达状态，对色弱用户不友好，也不利于屏幕阅读器。Task 11 中状态 badge 既有颜色，也有 `SUCCEEDED`、`DEGRADED`、`FAILED` 等文本。
+### EventSource / SSE
 
-### 苹果风格如何落到代码
+EventSource 是浏览器原生的 SSE 客户端。Task10 已经提供服务端实时进度接口，Task11 的 `diagnosis.js` 只负责订阅和渲染。
 
-这里没有照搬 Apple 品牌，而是提炼几个可执行规则：
+需要注意：SSE 会保持 HTTP 长连接，所以用 Playwright 截图时不能等待 `networkidle`，否则会一直等不到网络空闲。本阶段视觉验证改用 `domcontentloaded` 后截图。
 
-- 大留白，少边框。
-- 白色半透明卡片和柔和阴影。
-- 圆角使用较大半径。
-- 蓝色只作为行动点缀。
-- 信息密度克制，先让用户知道“现在发生了什么”。
-- 移动端单列显示，不堆复杂栅格。
+### 证据引用高亮
 
-这和 VoltAgent `awesome-design-md` 的思路一致：先把视觉系统拆成颜色、间距、层级、组件节奏，再落到页面实现中。
+AI 结论必须关联证据。详情页中的 Citation Map 不是装饰，它让用户能从“AI 说了什么”跳回“AI 凭什么这么说”。`diagnosis.js` 使用 `data-evidence-target` 找到对应 evidence，并短暂加上 `highlight-evidence` 类。
+
+如果没有引用高亮，用户只能看到一堆证据和一段结论，但难判断它们之间的因果关系。
 
 ## 5.5 关键代码讲解
 
-`WorkbenchController` 是标准 MVC 页面 Controller：
+`WorkbenchController.home` 的关键行为是把 query 参数转为查询对象，并交给 Service：
 
 ```java
-@GetMapping("/diagnoses/{diagnosisId}")
-public String diagnosis(@PathVariable Long diagnosisId, Model model, HttpServletResponse response) {
-    try {
-        model.addAttribute("detail", diagnosisQueryService.detail(diagnosisId));
-        return "diagnosis";
-    } catch (ResourceNotFoundException exception) {
-        response.setStatus(HttpServletResponse.SC_NOT_FOUND);
-        model.addAttribute("message", exception.getMessage());
-        return "error/404";
-    }
-}
+var query = DiagnosisListQuery.of(service, environment, status, keyword, 24, 0);
+var overview = workbenchQueryService.overview(query);
+model.addAttribute("query", query);
+model.addAttribute("overview", overview);
+return "index";
 ```
 
-关键点是 Controller 不查数据库、不拼业务规则，只调用 `DiagnosisQueryService`。未知诊断返回页面版 404，而不是 JSON `ApiResponse`，因为这是浏览器页面请求。
+这保证 Controller 不直接关心 SQL，也不关心统计如何计算。
 
-`diagnosis.html` 的核心结构是“首屏概要 + 网格卡片”：
+`WorkbenchQueryServiceImpl.overview` 的关键约束是：列表为空时也要返回稳定 DTO，页面不能因为没有诊断记录而空指针。
 
-```html
-<body th:attr="data-diagnosis-id=${detail.diagnosisId()}">
-...
-<ol id="progress-timeline" class="timeline">
-    <li th:each="event : ${detail.progress()}">
-        ...
-    </li>
-</ol>
-```
+`WorkbenchQueryRepository.xml` 中 `WorkbenchWhere` 片段集中处理筛选条件。这样统计查询和列表查询复用同一套过滤逻辑，避免首页统计和列表口径不一致。
 
-`data-diagnosis-id` 给前端脚本提供最小上下文。模板渲染已有历史进度，脚本只追加后续实时事件。
+`DiagnosisDetailResponse.AlertView` 增加 `displayCreatedAt()` 和 `displayLastSeenAt()`。格式化放在 DTO 展示层，而不是模板里硬写复杂表达式，也不污染数据库实体。
 
-`diagnosis.js` 的核心：
+`diagnosis.js` 的关键逻辑是渐进增强：没有 JS 时页面仍能看静态结果；有 JS 时才开启 SSE、citation 高亮和反馈提交。
 
-```javascript
-const source = new EventSource(`/api/v1/diagnoses/${diagnosisId}/events`);
-source.addEventListener("diagnosis-progress", appendProgress);
-```
+测试如何证明实现成立：
 
-它没有任何框架依赖。反馈提交同样用浏览器原生 `fetch`，并把 session ID 保存在 `localStorage`，与 Task 10 的 `(diagnosis_task_id, session_id)` 幂等约束配合。
-
-测试 `WorkbenchControllerTest` 验证三个用户可观察行为：
-
-1. `/` 返回 200，并包含 `diagnosis-list` 容器。
-2. `/diagnoses/42` 返回 200，并包含状态、时间线、证据、引用、根因和建议区域。
-3. `/diagnoses/404` 返回 404 页面，并显示错误信息和“返回工作台”。
+- `WorkbenchControllerTest` 验证首页包含统计区、诊断列表、预览区、真实诊断字段、详情链接和北京时间展示。
+- 同一测试验证详情页包含 AI 分析、告警上下文、证据、引用、根因、处置建议和反馈区。
+- JS 静态资源测试验证存在 `EventSource`、`is-new`、`highlight-evidence` 和 `feedback-comment`。
+- Web 回归测试验证 Task11 没破坏告警接入、进度 SSE、反馈、详情查询和知识库入口。
 
 ## 5.6 设计取舍
 
-当前方案：Spring MVC + Thymeleaf + 原生 JavaScript。
+当前方案解决的约束：
 
-替代方案一：React/Vue SPA。优点是前端交互能力强、组件生态丰富；缺点是需要 Node 构建链、前端路由、状态管理和部署资源。当前项目更需要快速形成可演示闭环，所以暂不引入。
+- 项目是模块化单体，前端不能引入过重的工程链。
+- 用户需要快速看到端到端效果。
+- 页面需要和 MVC/MyBatis 架构保持一致。
+- AI 结论必须可解释，不能只展示一句话。
 
-替代方案二：纯 JSON API + Postman/curl 演示。它适合后端调试，但不适合向面试官展示“完整产品体验”。
+替代方案：React + REST API + Vite。它适合复杂交互和长期产品化，但会新增前端构建、状态管理、接口拆分和部署复杂度。当前 Task11 的核心是学习“服务端渲染 + 实时增强 + 证据型 AI 页面”，所以没有选择 SPA。
 
-替代方案三：WebFlux + SSE 页面。Task 10 已讨论过，当前系统主体是 MVC + MyBatis，同步模型更一致；为了一个页面阶段切换响应式栈，成本高于收益。
+另一个替代方案：只保留简单详情页，不做首页列表。这会少写很多代码，但用户无法从系统视角查看多个诊断任务，不符合“工作台”的目标。
 
-当前方案的成本和边界：
-
-- 页面交互适合轻量增强，不适合复杂图表编辑器。
-- 首页还没有真实分页列表 API。
-- 详情页依赖后端 DTO 结构，如果 DTO 变化，模板也要同步调整。
-- 多语言、深色模式、复杂筛选不在本阶段范围。
+当前一个月项目的选择是：SSR + 原生 JS + MyBatis XML 查询。真实大型生产系统可能会使用独立前端、WebSocket/SSE 网关、权限系统、图表组件和更细的 API 层。
 
 ## 5.7 高并发、可靠性与 AI 意义
 
-高并发方面，Task 11 本身不新增后端重计算，只读取 Task 10 的详情 API 和 SSE API。页面层不要轮询详情接口，避免给数据库增加无谓压力。
+本阶段不直接引入新的并发写入机制，但它暴露并验证了前面阶段的可靠链路：
 
-可靠性方面，首屏服务端渲染历史进度，SSE 追加新进度。浏览器刷新后仍能看到数据库里的进度历史，实时连接断掉后由 Task 10 的 `Last-Event-ID` 机制兜底。
+- 首页列表帮助观察诊断任务是否积压。
+- 状态统计让运行中、成功、降级、失败一眼可见。
+- SSE 实时进度让用户不用刷新页面就能看到诊断推进。
+- AI 分析必须和 Evidence Trail / Citation Map 一起展示，减少“模型拍脑袋”的感觉。
+- 无证据或无结论时显示降级文案，不伪造成功结果。
 
-AI 意义方面，工作台让 AI 诊断从“黑盒输出一段文字”变成“有过程、有证据、有引用、有反馈”的体验。用户能看到 Agent 正在采集什么、引用了什么、结论来自哪里，并能通过反馈告诉系统这次诊断是否有用。
+可靠性边界：
 
-本阶段不新增模型调用、RAG 检索或诊断算法；它的价值是把已有 AI 能力产品化、可演示化。
+- 详情页没有做自动重试，它只展示当前查询结果。
+- SSE 断线续传机制由 Task10 提供，Task11 负责消费。
+- 反馈提交失败时前端显示失败状态，不假装已保存。
+
+后续优化：
+
+- 诊断列表可以接入 SSE 或短轮询自动刷新。
+- Agent 调用侧后续需要有界线程池、超时、重试、限流和降级。
+- Agent memory 与用户追问上下文需要在后续阶段设计。
 
 ## 5.8 问题与排查过程
 
-实际遇到的问题：
+真实遇到的问题：
 
-1. RED 阶段首次编译失败，因为测试引用的 `WorkbenchController` 尚未实现。这是预期失败。
-2. 测试里最初使用了旧版 Spring Boot 的 `org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest`，项目使用 Spring Boot 4，需要改成 `org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest`。排查方式是查看现有 Controller 测试的 import。
-3. 本地启动页面做视觉检查时，为了避免 Kafka listener 消费旧消息，启动参数显式加入 `--spring.kafka.listener.auto-startup=false`。
-4. 首次桌面截图发现中文大标题把“工作台”拆得不自然，最终通过模板显式 `<br>` 断行解决。
+1. 使用默认 shell 启动应用时失败：
 
-如果未来出现页面 500，优先排查：
+   ```text
+   UnsupportedClassVersionError: class file version 65.0,
+   this version of the Java Runtime only recognizes up to 61.0
+   ```
 
-- Thymeleaf 模板表达式是否和 DTO 字段一致。
-- `DiagnosisQueryService.detail` 是否抛出未处理异常。
-- 静态资源路径 `/app.css`、`/diagnosis.js` 是否被正确复制到 `target/classes/static`。
+   原因是项目使用 JDK21 编译，但当前 shell 默认拿到 Java 17。修复方式是在启动和测试命令中显式设置 `JAVA_HOME=C:\Users\Ellen\.jdks\dragonwell-21.0.10`。
+
+2. Maven 启动参数被错误解析：
+
+   ```text
+   Unrecognized option: --spring.kafka.listener.auto-startup=false
+   ```
+
+   原因是 Windows 下 `-Dspring-boot.run.arguments=...` 的值包含空格，需要整体作为一个参数传给 Maven。后续使用 Python `subprocess` 参数数组规避引号问题。
+
+3. Playwright 截图详情页等待 `networkidle` 超时。
+
+   原因是详情页会建立 SSE 长连接，网络不会进入空闲状态。验证方式改为等待 `domcontentloaded` 后短暂延迟截图。
+
+最可能出现的后续问题：
+
+- 首页统计和列表筛选口径不一致：检查 `WorkbenchWhere` 是否被两条 SQL 复用。
+- 某些旧诊断没有 AI 结果：确认页面是否显示等待/降级文案。
+- feedback 保存失败：查看浏览器 network 和 `/api/v1/diagnoses/{id}/feedback` 返回体。
 
 ## 5.9 测试与验证
 
-实际执行命令：
+实际执行命令一：
 
-1. RED：
+```bash
+mvn -B -Dtest=WorkbenchControllerTest test
+```
 
-   `mvn -B -Dtest=WorkbenchControllerTest test`
+结果：
 
-   结果：失败，先后暴露 `WebMvcTest` 包名错误和 `WorkbenchController` 缺失。
+```text
+Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
+BUILD SUCCESS
+```
 
-2. GREEN：
+实际执行命令二：
 
-   `mvn -B -Dtest=WorkbenchControllerTest test`
+```bash
+mvn -B -Dtest=WorkbenchControllerTest,DiagnosisProgressControllerTest,DiagnosisFeedbackControllerTest,DiagnosisQueryControllerTest,AlertWebhookControllerTest,KnowledgeControllerTest test
+```
 
-   结果：`Tests run: 3, Failures: 0, Errors: 0, Skipped: 0`。
+结果：
 
-3. Web 层回归：
+```text
+Tests run: 15, Failures: 0, Errors: 0, Skipped: 0
+BUILD SUCCESS
+```
 
-   `mvn -B -Dtest=WorkbenchControllerTest,DiagnosisProgressControllerTest,DiagnosisFeedbackControllerTest,DiagnosisQueryControllerTest,AlertWebhookControllerTest,KnowledgeControllerTest test`
+真实页面验证：
 
-   结果：`Tests run: 14, Failures: 0, Errors: 0, Skipped: 0`。
+```text
+GET http://127.0.0.1:18080/ -> 200
+GET http://127.0.0.1:18080/diagnoses/163 -> 200
+```
 
-4. 非 Docker 回归：
+内容检查：
 
-   `mvn -B -Dtest=AiEmbeddingLocalConfigurationTest,PersistenceArchitectureTest,WorkbenchControllerTest,DiagnosisProgressControllerTest,KnowledgeControllerTest,DocumentParserTest,KnowledgeChunkerTest,KnowledgeDocumentServiceImplTest,KnowledgeRetrieverTest,EvidenceClientTest,KafkaErrorConfigurationTest,AlertAcceptedEventTest,OutboxEventEntityTest,OutboxPublisherServiceImplTest,DiagnosisFeedbackControllerTest,DiagnosisQueryControllerTest,DiagnosisTaskEntityTest,AgentDiagnosisEvaluationTest,AgentEvidenceQualityEvaluatorTest,AgentEvidenceRegistryTest,AgentOutputValidatorTest,AgentPromptFactoryTest,AlertProfileBuilderTest,DiagnosisStateMachineTest,DiagnosticSignalExtractorTest,HypothesisScorerTest,IncidentTimelineBuilderTest,RecommendedActionGeneratorTest,RootCauseHypothesisGeneratorTest,ToolPlanFactoryTest,DiagnosisToolRegistryTest,DiagnosisToolTest,AlertAcceptedConsumerServiceImplTest,DiagnosisFeedbackServiceImplTest,DiagnosisOrchestratorTest,WenwenResponsesAgentClientTest,AlertWebhookControllerTest,AlertFingerprintTest,TransientDatabaseRetryExecutorTest,AlertIngestionServiceImplTest,AlertPersistenceServiceImplTest,AlertSuppressionServiceImplTest test`
+- 首页包含 `Incident Command Center`、`stat-strip`、`diagnosis-list`。
+- 详情页包含 `AI Analysis`、`alert-context`、`progress-timeline`、`evidence-section`、`citations-section`、`feedback-comment`。
+- 浏览器截图验证首页队列和详情页布局可读。
 
-   结果：`Tests run: 81, Failures: 0, Errors: 0, Skipped: 1`。跳过项为需显式开启的 Agent 评测集。
+尚未验证的风险：
 
-5. 视觉验证：
-
-   本地启动：
-
-   `mvn -B spring-boot:run -Dspring-boot.run.arguments="--server.port=18080 --spring.kafka.listener.auto-startup=false"`
-
-   使用 Edge/Playwright 检查桌面与移动端首页截图，确认桌面标题断行、卡片留白、按钮风格和移动端单列布局可读。
-
-尚未验证：
-
-- 没有用真实诊断记录截图验证详情页视觉。
-- 没有做跨浏览器兼容测试。
-- 没有做前端可访问性自动扫描。
+- 没有做跨浏览器视觉差异测试。
+- 没有做移动端，因为本阶段明确不做。
+- 没有做大量诊断记录下的真实性能测试，Task14 再做压测。
 
 ## 5.10 面试讲解
 
 60 秒讲解：
 
-> Task 11 我给 OpsPilot 做了一个轻量诊断工作台。后端仍然保持 MVC：`WorkbenchController` 只负责页面路由，诊断数据通过 `DiagnosisQueryService` 获取，具体业务逻辑不写在 Controller。页面使用 Thymeleaf 服务端渲染，避免引入 Node 构建链；诊断详情页首屏直接展示告警状态、进度历史、证据、引用、根因候选和处置建议。实时进度用浏览器原生 `EventSource` 连接 Task 10 的 SSE API，反馈用原生 `fetch` 调用反馈接口。视觉上采用苹果风格的留白、圆角卡片、柔和阴影和克制蓝色点缀，同时状态都有文本，不只依赖颜色。
+> OpsPilot 的 Task11 做的是 AI 运维诊断工作台。前面系统已经能接告警、落库、发 Kafka、采集证据、RAG 检索和调用 Agent 分析，但如果只能看日志和接口，不适合演示和排查。所以我用 Spring MVC + Thymeleaf 做了一个桌面端 Incident Command Center。首页通过 MyBatis XML 聚合 `diagnosis_task`、`alert`、`diagnosis_result` 和 `progress_event`，展示真实诊断队列和状态统计；详情页展示告警上下文、AI 总结、根因候选、证据链、引用映射、实时 SSE 进度和用户反馈。这个阶段的重点不是炫前端框架，而是把 AI 结论和证据链组织清楚，让用户能看懂系统为什么这么诊断。
 
 面试问题：
 
-1. 为什么这个阶段不用 React？
+1. 为什么首页查询不用 MyBatis-Plus Wrapper？
 
-   答：当前目标是快速形成可演示闭环，页面交互不复杂。Thymeleaf + 原生 JS 足够，避免增加 Node 构建、前端路由、状态管理和部署复杂度。
+   因为首页是多表 join、聚合统计、latest progress 子查询和动态筛选，属于复杂 SQL。XML 更清晰，也更容易保证统计和列表复用同一套 where 条件。
 
-2. 服务端渲染如何接实时更新？
+2. 为什么不用 React？
 
-   答：首屏由 Thymeleaf 渲染历史数据，页面加载后用 `EventSource` 订阅 SSE，收到新进度后追加到时间线。这是渐进增强。
+   当前阶段页面主要是服务端渲染和少量实时增强，Thymeleaf + 原生 JS 足够。引入 React 会增加构建链和状态管理复杂度，不符合本阶段学习重点。
 
-3. Controller 为什么不直接查 Repository？
+3. SSE 在页面里解决什么问题？
 
-   答：项目统一 MVC 分层，Controller 只做 HTTP/page 适配。查询聚合逻辑放在 `DiagnosisQueryServiceImpl`，页面层不会越过业务边界。
+   它让诊断进度可以实时追加到 timeline，用户不用刷新页面。服务端持续推送 `diagnosis-progress` 事件，前端用 EventSource 接收。
 
-4. 为什么未知诊断返回 404 页面，而不是统一 JSON？
+4. AI 结论为什么要展示 Evidence Trail 和 Citation Map？
 
-   答：浏览器访问页面时期待 HTML；JSON API 仍然用统一 `ApiResponse`。页面请求和 API 请求的错误表现可以不同，但都应有明确状态码。
+   因为 AIOps 诊断不能只给一句模型结论，必须让用户看到指标、日志或知识库证据，并能从 citation 找回证据来源，降低幻觉风险。
 
-5. 状态为什么不能只靠颜色？
+5. Controller 里为什么不写查询逻辑？
 
-   答：只靠颜色不利于色弱用户和屏幕阅读器。页面用颜色辅助，同时显示 `SUCCEEDED`、`DEGRADED` 等文本。
+   MVC 要保持职责清晰。Controller 只处理 HTTP 和 Model，查询编排放 ServiceImpl，SQL 放 Repository/XML。这样后续分页、筛选、缓存和测试都更容易。
 
 追问：
 
-- 如果后续首页要展示最近 20 条诊断，怎么做？
+- 如果诊断任务很多，首页会不会慢？
 
-  应新增查询 service 方法和分页 DTO，用 MyBatis/MyBatis-Plus 查询任务与告警摘要，Controller 只把分页结果放进 Model，不在模板里查数据库。
+  当前只取 24 条最近诊断，统计也由数据库聚合。后续可加分页、索引、缓存和列表自动刷新压测，具体性能数据要等 Task14 实测。
 
-- 如果前端复杂度继续升高，什么时候考虑 SPA？
+- SSE 断线怎么办？
 
-  当出现复杂过滤、拖拽编排、图表联动、前端缓存和多页面状态共享时，再考虑 React/Vue；届时也要保留后端 API 边界。
+  Task10 已经设计事件序号和断线续传能力。Task11 前端当前消费实时流，后续可以在前端补 `Last-Event-ID` 和可见状态提示。
 
-简历可写：实现了基于 Spring MVC + Thymeleaf 的诊断工作台，使用原生 EventSource 接入 SSE 实时进度，完成无构建链的渐进增强页面。
+简历数据：
 
-暂不能写：前端性能指标、可访问性评分、用户转化或满意度；这些还未实测。
+- 可以写：实现了基于 Spring MVC/Thymeleaf 的 AI 诊断工作台，支持真实诊断列表、SSE 实时进度、证据链与反馈。
+- 暂时不要写：吞吐量、延迟、准确率、并发连接数。这些必须等 Task14 实测。
 
 ## 5.11 掌握检查
 
-1. Thymeleaf 服务端渲染和 React SPA 的主要差异是什么？
-2. 为什么 `diagnosis.js` 不应该重新实现诊断状态机？
-3. 页面 Controller 和 JSON API Controller 的错误响应为什么可以不同？
-4. 如果移除 `EventSource`，诊断页还能展示什么？会失去什么？
-5. 为什么移动端要单列显示，而不是保留桌面双列网格？
+1. 为什么首页列表查询适合用 MyBatis XML，而不是 MyBatis-Plus Wrapper？
+2. 如果去掉 Citation Map，只保留 AI summary，会损失什么？
+3. 为什么 Playwright 不能用 `networkidle` 等待 SSE 页面？
+4. 如果 Controller 直接拼 SQL，后续会出现哪些维护问题？
+5. 如果某条诊断没有 AI 结果，页面应该怎么展示才诚实？
 
 参考答案：
 
-1. Thymeleaf 在服务端生成 HTML；SPA 在浏览器加载 JS 后再拉 API 渲染。前者简单稳定，后者交互能力强但工程成本高。
-2. 状态机是后端业务规则。前端只展示后端事实，避免两套规则不一致。
-3. 页面请求需要 HTML 和用户可读导航；API 请求需要机器可解析 JSON。二者都应保留正确 HTTP 状态码。
-4. 仍能展示服务端渲染出来的历史详情；失去实时追加进度和即时状态更新。
-5. 移动端宽度有限，双列会压缩内容，证据和建议变得难读；单列更符合可读性优先。
+1. 因为它是多表 join、聚合、动态筛选和 latest 子查询，XML 可读性更强。
+2. 用户无法把结论追溯到证据，AI 解释性和可信度下降。
+3. SSE 长连接会持续存在，网络不会空闲。
+4. Controller 会变臃肿，测试困难，也破坏 MVC 分层。
+5. 显示等待证据或尚未生成，不能伪造成成功结论。
 
 ## 5.12 扩展练习
 
-1. 难度：中；预计 1–2 小时。新增最近诊断分页 API，并把首页列表接入真实数据。验证方式：Controller 测试断言首页包含最近诊断摘要。
-2. 难度：中；预计 1 小时。给详情页增加“复制诊断报告”按钮。验证方式：浏览器测试或 JS 单元测试确认按钮存在并调用 Clipboard API。
-3. 难度：高；预计 3 小时。做一次无障碍审计，补充 ARIA、键盘焦点样式和对比度检查。验证方式：记录 Lighthouse 或 axe 检查结果。
+1. 难度：中，预计 1 小时。给首页列表加分页，并为 `created_at`、`status`、`service` 设计索引验证查询计划。
+2. 难度：中，预计 1.5 小时。让首页通过 SSE 或短轮询自动刷新运行中任务状态。
+3. 难度：高，预计 3 小时。为详情页添加一个只读指标趋势小图，但必须保证证据来源仍可追溯。
