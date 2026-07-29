@@ -47,6 +47,39 @@ class AlertWebhookControllerTest {
     }
 
     @Test
+    void accepts_a_native_alertmanager_webhook_payload() throws Exception {
+        given(alertIngestionService.ingest(any())).willReturn(AlertIngestionResult.accepted(43L));
+
+        mockMvc.perform(post("/api/v1/alerts/webhook")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                      "receiver": "opspilot",
+                      "status": "firing",
+                      "commonLabels": {
+                        "alertname": "DemoCheckoutHighLatency",
+                        "service": "checkout",
+                        "environment": "demo",
+                        "severity": "warning"
+                      },
+                      "alerts": [
+                        {
+                          "labels": {
+                            "alertname": "DemoCheckoutHighLatency",
+                            "service": "checkout",
+                            "environment": "demo",
+                            "zone": "local"
+                          }
+                        }
+                      ]
+                    }
+                    """))
+            .andExpect(status().isAccepted())
+            .andExpect(jsonPath("$.code").value("SUCCESS"))
+            .andExpect(jsonPath("$.data.alertId").value(43));
+    }
+
+    @Test
     void rejects_a_payload_without_a_service_before_ingestion() throws Exception {
         mockMvc.perform(post("/api/v1/alerts/webhook")
                 .contentType(MediaType.APPLICATION_JSON)
