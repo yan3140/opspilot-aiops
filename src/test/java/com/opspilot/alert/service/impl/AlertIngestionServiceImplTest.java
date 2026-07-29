@@ -16,6 +16,8 @@ import com.opspilot.alert.service.AlertPersistenceService;
 import com.opspilot.alert.service.AlertSuppressionService;
 import com.opspilot.alert.support.AlertFingerprint;
 import com.opspilot.alert.support.TransientDatabaseRetryExecutor;
+import com.opspilot.observability.support.OpsPilotMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,7 +42,8 @@ class AlertIngestionServiceImplTest {
         alertIngestionService = new AlertIngestionServiceImpl(
             alertSuppressionService,
             alertPersistenceService,
-            new TransientDatabaseRetryExecutor()
+            new TransientDatabaseRetryExecutor(),
+            new OpsPilotMetrics(new SimpleMeterRegistry())
         );
     }
 

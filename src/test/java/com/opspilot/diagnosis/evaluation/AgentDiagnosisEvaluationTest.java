@@ -18,6 +18,8 @@ import com.opspilot.diagnosis.support.AgentOutputValidator;
 import com.opspilot.diagnosis.support.AgentPromptFactory;
 import com.opspilot.diagnosis.support.AgentRetryExecutor;
 import com.opspilot.diagnosis.support.RootCauseHypothesisGenerator;
+import com.opspilot.observability.support.OpsPilotMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -137,7 +139,7 @@ class AgentDiagnosisEvaluationTest {
         );
         AgentDiagnosisClient client = new SpringAiAgentDiagnosisClient(ChatClient.create(
             new WenwenResponsesChatModel(properties, new AgentRetryExecutor())
-        ));
+        ), new OpsPilotMetrics(new SimpleMeterRegistry()));
         return new RootCauseHypothesisGenerator(
             client,
             new AgentPromptFactory(),

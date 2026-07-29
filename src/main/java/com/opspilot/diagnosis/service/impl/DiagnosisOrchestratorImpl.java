@@ -5,6 +5,8 @@ import com.opspilot.diagnosis.dto.AgentDiagnosisOutput;
 import com.opspilot.diagnosis.entity.DiagnosisTaskEntity;
 import com.opspilot.diagnosis.service.DiagnosisOrchestrator;
 import com.opspilot.diagnosis.support.DiagnosisAgentGraphWorkflow;
+import com.opspilot.observability.support.OpsPilotMetrics;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,15 +20,22 @@ import org.springframework.transaction.annotation.Transactional;
 public class DiagnosisOrchestratorImpl implements DiagnosisOrchestrator {
 
     private final DiagnosisAgentGraphWorkflow graphWorkflow;
+    private final OpsPilotMetrics metrics;
 
-    public DiagnosisOrchestratorImpl(DiagnosisAgentGraphWorkflow graphWorkflow) {
+    public DiagnosisOrchestratorImpl(DiagnosisAgentGraphWorkflow graphWorkflow, OpsPilotMetrics metrics) {
         this.graphWorkflow = graphWorkflow;
+        this.metrics = metrics;
     }
 
     /** 诊断任务、证据、结果必须在同一事务内推进，防止任务成功但证据/结果丢失。 */
     @Override
     @Transactional
     public AgentDiagnosisOutput diagnose(DiagnosisTaskEntity task, AlertEntity alert) {
-        return graphWorkflow.run(task, alert);
+        try (
+            MDC.MDCCloseable alertId = MDC.putCloseable("alertId", String.valueOf(alert.id()));
+            MDC.MDCCloseable diagnosisId = MDC.putCloseable("diagnosisId", String.valueOf(task.id()))
+        ) {
+            return metrics.recordDiagnosis(task::status, () -> graphWorkflow.run(task, alert));
+        }
     }
 }

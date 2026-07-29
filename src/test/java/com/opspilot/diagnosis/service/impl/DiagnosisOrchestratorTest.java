@@ -33,7 +33,9 @@ import com.opspilot.diagnosis.tool.DiagnosisToolRegistry;
 import com.opspilot.diagnosis.tool.ToolInput;
 import com.opspilot.diagnosis.tool.ToolResult;
 import com.opspilot.event.dto.AlertAcceptedEvent;
+import com.opspilot.observability.support.OpsPilotMetrics;
 import com.opspilot.progress.service.ProgressEventService;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.List;
@@ -92,7 +94,7 @@ class DiagnosisOrchestratorTest {
             validator,
             progressEventService
         );
-        var orchestrator = new DiagnosisOrchestratorImpl(workflow);
+        var orchestrator = new DiagnosisOrchestratorImpl(workflow, new OpsPilotMetrics(new SimpleMeterRegistry()));
         var task = DiagnosisTaskEntity.pending(AlertAcceptedEvent.create(123L, "checkout"));
         var alert = new AlertEntity(new AlertFingerprint("abc"), new IncomingAlert(
             "checkout", "prod", "HighLatency", Map.of("trace_id", "trace-42")
