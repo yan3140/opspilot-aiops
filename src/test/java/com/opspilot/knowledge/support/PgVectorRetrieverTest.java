@@ -26,6 +26,9 @@ class PgVectorRetrieverTest {
     @Mock
     private VectorStore vectorStore;
 
+    @Mock
+    private KnowledgeRetrievalMetrics metrics;
+
     @Test
     void shouldMapOnlyScopedVersionedVectorCandidates() {
         when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(
@@ -34,7 +37,10 @@ class PgVectorRetrieverTest {
             document("102:00000000-0000-0000-0000-000000000002:0", 102L,
                 "00000000-0000-0000-0000-000000000002", 0.99)
         ));
-        PgVectorRetriever retriever = new PgVectorRetriever(vectorStore);
+        when(metrics.record(org.mockito.ArgumentMatchers.eq("vector"), any())).thenAnswer(invocation ->
+            ((java.util.function.Supplier<?>) invocation.getArgument(1)).get()
+        );
+        PgVectorRetriever retriever = new PgVectorRetriever(vectorStore, metrics);
 
         var candidates = retriever.retrieve(
             query(),

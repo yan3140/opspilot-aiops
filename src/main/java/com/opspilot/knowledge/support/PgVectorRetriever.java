@@ -23,13 +23,23 @@ public class PgVectorRetriever implements VectorRetriever {
     static final double SIMILARITY_THRESHOLD = 0.72;
 
     private final VectorStore vectorStore;
+    private final KnowledgeRetrievalMetrics metrics;
 
-    public PgVectorRetriever(VectorStore vectorStore) {
+    public PgVectorRetriever(VectorStore vectorStore, KnowledgeRetrievalMetrics metrics) {
         this.vectorStore = vectorStore;
+        this.metrics = metrics;
     }
 
     @Override
     public List<RetrievalCandidate> retrieve(RetrievalQuery query, KnowledgeBaseScope scope, int candidateK) {
+        return metrics.record("vector", () -> retrieveCandidates(query, scope, candidateK));
+    }
+
+    private List<RetrievalCandidate> retrieveCandidates(
+        RetrievalQuery query,
+        KnowledgeBaseScope scope,
+        int candidateK
+    ) {
         SearchRequest request = SearchRequest.builder()
             .query(query.query())
             .topK(candidateK)

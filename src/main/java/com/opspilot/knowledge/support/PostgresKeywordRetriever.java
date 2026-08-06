@@ -67,13 +67,26 @@ public class PostgresKeywordRetriever implements KeywordRetriever {
         """;
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
+    private final KnowledgeRetrievalMetrics metrics;
 
-    public PostgresKeywordRetriever(NamedParameterJdbcTemplate jdbcTemplate) {
+    public PostgresKeywordRetriever(
+        NamedParameterJdbcTemplate jdbcTemplate,
+        KnowledgeRetrievalMetrics metrics
+    ) {
         this.jdbcTemplate = jdbcTemplate;
+        this.metrics = metrics;
     }
 
     @Override
     public List<RetrievalCandidate> retrieve(RetrievalQuery query, KnowledgeBaseScope scope, int candidateK) {
+        return metrics.record("keyword", () -> retrieveCandidates(query, scope, candidateK));
+    }
+
+    private List<RetrievalCandidate> retrieveCandidates(
+        RetrievalQuery query,
+        KnowledgeBaseScope scope,
+        int candidateK
+    ) {
         if (scope.documentIds().isEmpty()) {
             return List.of();
         }

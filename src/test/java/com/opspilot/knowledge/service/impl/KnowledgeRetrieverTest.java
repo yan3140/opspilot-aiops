@@ -3,17 +3,19 @@ package com.opspilot.knowledge.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.opspilot.knowledge.dto.KnowledgeCitation;
-import com.opspilot.knowledge.core.domain.KnowledgeBaseScope;
-import com.opspilot.knowledge.core.port.KnowledgeScopeResolver;
-import com.opspilot.knowledge.core.port.VectorRetriever;
-import com.opspilot.knowledge.core.retrieval.RetrievalCandidate;
+import com.opspilot.knowledge.config.KnowledgeRetrievalProperties;
+import com.opspilot.knowledge.core.retrieval.AdaptiveRetriever;
+import com.opspilot.knowledge.core.retrieval.DegradationReason;
+import com.opspilot.knowledge.core.retrieval.RetrievalMode;
+import com.opspilot.knowledge.core.retrieval.RetrievalResult;
 import java.util.List;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -21,27 +23,30 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class KnowledgeRetrieverTest {
 
     @Mock
-    private VectorRetriever vectorRetriever;
-
-    @Mock
-    private KnowledgeScopeResolver scopeResolver;
+    private AdaptiveRetriever adaptiveRetriever;
 
     @Test
-    void shouldRequestTopFiveAtThresholdAndReturnImmutableCitations() {
-        when(scopeResolver.resolve(any())).thenReturn(new KnowledgeBaseScope("opspilot", Set.of("100")));
-        when(vectorRetriever.retrieve(any(), any(), any(Integer.class))).thenReturn(List.of(
-            candidate(0, 0.95),
-            candidate(1, 0.91),
-            candidate(2, 0.87),
-            candidate(3, 0.83),
-            candidate(4, 0.79),
-            candidate(5, 0.75)
+    void shouldDelegateAutoRequestToSharedAdaptiveRetrieverAndKeepLegacyCitationContract() {
+        when(adaptiveRetriever.retrieve(any())).thenReturn(new RetrievalResult(
+            RetrievalMode.AUTO,
+            RetrievalMode.HYBRID,
+            List.of(coreCitation(0, 0.95), coreCitation(1, 0.91)),
+            false,
+            List.of(),
+            12,
+            "trace-1"
         ));
-        KnowledgeRetrieverImpl retriever = new KnowledgeRetrieverImpl(vectorRetriever, scopeResolver);
+        KnowledgeRetrieverImpl retriever = new KnowledgeRetrieverImpl(adaptiveRetriever, properties());
 
         List<KnowledgeCitation> citations = retriever.search("订单接口延迟升高");
 
-        assertThat(citations).hasSize(5);
+        ArgumentCaptor<com.opspilot.knowledge.core.retrieval.RetrievalQuery> request =
+            ArgumentCaptor.forClass(com.opspilot.knowledge.core.retrieval.RetrievalQuery.class);
+        verify(adaptiveRetriever).retrieve(request.capture());
+        assertThat(request.getValue().requestedMode()).isEqualTo(RetrievalMode.AUTO);
+        assertThat(request.getValue().topK()).isEqualTo(5);
+        assertThat(request.getValue().candidateK()).isEqualTo(10);
+        assertThat(citations).hasSize(2);
         assertThat(citations.getFirst())
             .extracting(
                 KnowledgeCitation::documentId,
@@ -58,33 +63,33 @@ class KnowledgeRetrieverTest {
     }
 
     @Test
-    void shouldReturnEmptyListWhenVectorStoreHasNoMatch() {
-        when(scopeResolver.resolve(any())).thenReturn(new KnowledgeBaseScope("opspilot", Set.of()));
-        when(vectorRetriever.retrieve(any(), any(), any(Integer.class))).thenReturn(List.of());
-        KnowledgeRetrieverImpl retriever = new KnowledgeRetrieverImpl(vectorRetriever, scopeResolver);
+    void shouldReturnEmptyListForBlankQueryWithoutCallingAdaptiveRetriever() {
+        KnowledgeRetrieverImpl retriever = new KnowledgeRetrieverImpl(adaptiveRetriever, properties());
 
-        List<KnowledgeCitation> citations = retriever.search("不存在的故障");
+        List<KnowledgeCitation> citations = retriever.search("  ");
 
         assertThat(citations).isEmpty();
     }
 
-    private RetrievalCandidate candidate(int index, double score) {
-        return new RetrievalCandidate(
+    private KnowledgeRetrievalProperties properties() {
+        return new KnowledgeRetrievalProperties(5, 10, 8_192, 1_024, 512, 60, 1.0, 1.0, 2);
+    }
+
+    private com.opspilot.knowledge.core.domain.KnowledgeCitation coreCitation(int index, double score) {
+        return new com.opspilot.knowledge.core.domain.KnowledgeCitation(
             "100:00000000-0000-0000-0000-000000000001:" + index,
             "100",
             "00000000-0000-0000-0000-000000000001",
-            "证据片段 " + index,
             "订单服务手册",
             "排查",
             "runbook.md",
-            null,
-            index + 1,
-            false,
-            null,
+            "证据片段 " + index,
             score,
             null,
             null,
-            score
+            score,
+            false,
+            null
         );
     }
 }

@@ -48,6 +48,17 @@ server:
   shutdown: graceful
 
 opspilot:
+  knowledge:
+    retrieval:
+      top-k: 5
+      candidate-k: 10
+      max-input-tokens: 8192
+      reserved-output-tokens: 1024
+      safety-margin-tokens: 512
+      rrf-rank-constant: 60
+      keyword-weight: 1.0
+      vector-weight: 1.0
+      max-chunks-per-document: 2
   evidence:
     prometheus:
       base-url: ${OPSPILOT_PROMETHEUS_URL:http://localhost:9090}

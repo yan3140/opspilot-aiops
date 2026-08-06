@@ -88,7 +88,18 @@ class KnowledgeVectorStoreIntegrationTest {
         var tasks = taskStateService.claimAvailable("integration-test", 1);
         assertThat(tasks).hasSize(1);
         new KnowledgeIndexTaskWorker(taskStateService, versionRepository, chunker, vectorStore).process(tasks.getFirst());
-        List<KnowledgeCitation> citations = retriever.search("手册\n检查连接池");
+        var retrieval = retriever.retrieve(new RetrievalQuery(
+            "opspilot",
+            "手册\n检查连接池",
+            java.util.Map.of(),
+            java.util.Map.of(),
+            RetrievalMode.VECTOR,
+            5,
+            10,
+            new ContextBudget(8_192, 1_024, 512),
+            "vector-trace"
+        ));
+        List<com.opspilot.knowledge.core.domain.KnowledgeCitation> citations = retrieval.citations();
 
         assertThat(jdbcTemplate.queryForObject(
             "select count(*) from knowledge_chunk where document_id = ? and document_version_id = ? and chunk_index = 0",
@@ -106,12 +117,13 @@ class KnowledgeVectorStoreIntegrationTest {
             String.class,
             imported.versionId()
         )).isEqualTo("READY");
+        assertThat(retrieval.selectedMode()).isEqualTo(RetrievalMode.VECTOR);
         assertThat(citations).singleElement().satisfies(citation -> {
-            assertThat(citation.documentId()).isEqualTo(imported.documentId());
+            assertThat(citation.documentId()).isEqualTo(Long.toString(imported.documentId()));
             assertThat(citation.title()).isEqualTo("手册");
             assertThat(citation.source()).startsWith("upload://").endsWith("/runbook.md");
             assertThat(citation.section()).isEqualTo("手册");
-            assertThat(citation.similarity()).isGreaterThanOrEqualTo(0.72);
+            assertThat(citation.vectorSimilarity()).isGreaterThanOrEqualTo(0.72);
         });
     }
 
@@ -165,6 +177,41 @@ class KnowledgeVectorStoreIntegrationTest {
             assertThat(candidate.content()).contains("scoped-connection-leak");
             assertThat(candidate.keywordRank()).isEqualTo(1);
             assertThat(candidate.exactMatch()).isTrue();
+        });
+    }
+
+    @Test
+    void shouldReturnFullContextAndRrfRankedHybridCitationsForPublishedDocument() {
+        MockMultipartFile file = new MockMultipartFile(
+            "file",
+            "hybrid-runbook.md",
+            "text/markdown",
+            "# 连接池故障\nHIKARI_POOL_EXHAUSTED 表示连接池耗尽，请检查连接泄漏。".getBytes(StandardCharsets.UTF_8)
+        );
+        KnowledgeDocumentImportResult imported = documentService.importDocument(file);
+        var tasks = taskStateService.claimAvailable("hybrid-integration-test", 10);
+        assertThat(tasks).hasSize(1);
+        new KnowledgeIndexTaskWorker(taskStateService, versionRepository, chunker, vectorStore).process(tasks.getFirst());
+
+        RetrievalQuery fullContextQuery = new RetrievalQuery(
+            "opspilot", "连接池故障", java.util.Map.of(), java.util.Map.of(), RetrievalMode.FULL_CONTEXT,
+            5, 10, new ContextBudget(8_192, 1_024, 512), "full-context-trace"
+        );
+        var fullContext = retriever.retrieve(fullContextQuery);
+        RetrievalQuery hybridQuery = new RetrievalQuery(
+            "opspilot", "HIKARI_POOL_EXHAUSTED", java.util.Map.of(), java.util.Map.of(), RetrievalMode.HYBRID,
+            5, 10, new ContextBudget(8_192, 1_024, 512), "hybrid-trace"
+        );
+        var hybrid = retriever.retrieve(hybridQuery);
+
+        assertThat(fullContext.selectedMode()).isEqualTo(RetrievalMode.FULL_CONTEXT);
+        assertThat(fullContext.citations()).anySatisfy(citation ->
+            assertThat(citation.documentId()).isEqualTo(Long.toString(imported.documentId()))
+        );
+        assertThat(hybrid.selectedMode()).isEqualTo(RetrievalMode.HYBRID);
+        assertThat(hybrid.citations()).isNotEmpty().allSatisfy(citation -> {
+            assertThat(citation.rrfScore()).isNotNull();
+            assertThat(citation.finalScore()).isEqualTo(citation.rrfScore());
         });
     }
 
