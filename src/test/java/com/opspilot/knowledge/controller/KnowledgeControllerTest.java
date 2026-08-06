@@ -6,8 +6,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.opspilot.knowledge.core.domain.DocumentVersionStatus;
 import com.opspilot.knowledge.dto.KnowledgeDocumentImportResult;
 import com.opspilot.knowledge.service.KnowledgeDocumentService;
+import java.util.UUID;
 import com.opspilot.shared.api.GlobalApiExceptionHandler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,7 +39,9 @@ class KnowledgeControllerTest {
     @Test
     void shouldExposeMultipartUploadWithUnifiedResponse() throws Exception {
         when(service.importDocument(any(MultipartFile.class)))
-            .thenReturn(new KnowledgeDocumentImportResult(12L, "订单手册", "runbook.md", 2, false));
+            .thenReturn(new KnowledgeDocumentImportResult(
+                12L, "订单手册", "runbook.md", 2, false, UUID.randomUUID(), DocumentVersionStatus.READY
+            ));
         MockMultipartFile file = new MockMultipartFile(
             "file", "runbook.md", "text/markdown", "# 订单手册".getBytes()
         );
@@ -47,7 +51,8 @@ class KnowledgeControllerTest {
             .andExpect(jsonPath("$.code").value("SUCCESS"))
             .andExpect(jsonPath("$.message").value("知识文档已导入"))
             .andExpect(jsonPath("$.data.documentId").value(12))
-            .andExpect(jsonPath("$.data.chunkCount").value(2));
+            .andExpect(jsonPath("$.data.chunkCount").value(2))
+            .andExpect(jsonPath("$.data.status").value("READY"));
     }
 
     @Test

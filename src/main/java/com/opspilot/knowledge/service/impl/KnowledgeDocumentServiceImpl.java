@@ -2,12 +2,13 @@ package com.opspilot.knowledge.service.impl;
 
 import com.opspilot.knowledge.dto.KnowledgeDocumentImportResult;
 import com.opspilot.knowledge.entity.KnowledgeDocumentEntity;
+import com.opspilot.knowledge.entity.KnowledgeDocumentVersionEntity;
 import com.opspilot.knowledge.exception.InvalidKnowledgeDocumentException;
 import com.opspilot.knowledge.repository.KnowledgeDocumentRepository;
+import com.opspilot.knowledge.repository.KnowledgeDocumentVersionRepository;
 import com.opspilot.knowledge.service.KnowledgeDocumentService;
 import com.opspilot.knowledge.support.DocumentParser;
 import com.opspilot.knowledge.support.KnowledgeChunker;
-import com.opspilot.knowledge.support.ParsedKnowledgeDocument;
 import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -31,25 +32,28 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     private static final Set<String> SUPPORTED_EXTENSIONS = Set.of("md", "markdown", "pdf");
 
     private final KnowledgeDocumentRepository repository;
+    private final KnowledgeDocumentVersionRepository versionRepository;
     private final DocumentParser parser;
     private final KnowledgeChunker chunker;
     private final VectorStore vectorStore;
 
     public KnowledgeDocumentServiceImpl(
         KnowledgeDocumentRepository repository,
+        KnowledgeDocumentVersionRepository versionRepository,
         DocumentParser parser,
         KnowledgeChunker chunker,
         VectorStore vectorStore
     ) {
         this.repository = repository;
+        this.versionRepository = versionRepository;
         this.parser = parser;
         this.chunker = chunker;
         this.vectorStore = vectorStore;
     }
 
     /**
-     * PgVectorStore 与 MyBatis-Plus 使用同一 DataSource，因此完整文档和向量分块共享事务。
-     * 任一步抛异常都会回滚，避免只有原文或只有向量的半成品知识。
+     * 当前桥接阶段保留 PgVectorStore 与 MyBatis-Plus 同事务，先确保公共内核的版本/引用语义落地。
+     * 下一阶段再把 Embedding 和 VectorStore 写入迁出该事务，替换为可恢复的索引任务。
      */
     @Override
     @Transactional
@@ -63,7 +67,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     }
 
     private KnowledgeDocumentImportResult importNew(String filename, byte[] bytes, String contentHash) {
-        ParsedKnowledgeDocument parsed = parser.parse(filename, bytes);
+        var parsed = parser.parse(filename, bytes);
         String sourceUri = "upload://" + contentHash + "/" + filename;
         KnowledgeDocumentEntity document = KnowledgeDocumentEntity.create(
             sourceUri,
@@ -71,19 +75,31 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
             parsed.title(),
             parsed.content()
         );
-        // INSERT 返回后数据库自增主键已回填，后续向量 metadata 可以立即引用 documentId。
+        // INSERT 返回后数据库自增主键已回填，版本与 Chunk 的稳定身份才能从逻辑文档派生。
         repository.insert(document);
+        KnowledgeDocumentVersionEntity version = KnowledgeDocumentVersionEntity.received(
+            document.id(), contentHash, parsed.title(), parsed.content(), sourceUri
+        );
+        versionRepository.insert(version);
+        version.startIndexing();
+        versionRepository.updateById(version);
         List<Document> chunks = chunker.chunk(
-            document.id(), parsed.title(), parsed.source(), parsed.content()
+            document.id(), version.id(), parsed.title(), parsed.source(), parsed.content()
         );
         vectorStore.add(chunks);
+        version.markVectorReady();
+        versionRepository.updateById(version);
+        document.publish(version.id());
+        repository.updateById(document);
         return new KnowledgeDocumentImportResult(
-            document.id(), parsed.title(), parsed.source(), chunks.size(), false
+            document.id(), parsed.title(), parsed.source(), chunks.size(), false, version.id(), version.status()
         );
     }
 
     private KnowledgeDocumentImportResult duplicateResult(KnowledgeDocumentEntity existing, String requestedSource) {
-        return new KnowledgeDocumentImportResult(existing.id(), existing.title(), requestedSource, 0, true);
+        return new KnowledgeDocumentImportResult(
+            existing.id(), existing.title(), requestedSource, 0, true, existing.currentVersionId(), null
+        );
     }
 
     private String validateAndNormalizeFilename(MultipartFile file) {

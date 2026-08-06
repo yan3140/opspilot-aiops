@@ -52,12 +52,20 @@ class KnowledgeVectorStoreIntegrationTest {
         KnowledgeDocumentImportResult imported = documentService.importDocument(file);
         List<KnowledgeCitation> citations = retriever.search("手册\n检查连接池");
 
+        assertThat(imported.versionId()).isNotNull();
+        assertThat(imported.status()).isEqualTo(com.opspilot.knowledge.core.domain.DocumentVersionStatus.READY);
         assertThat(imported.chunkCount()).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject(
-            "select count(*) from knowledge_chunk where document_id = ? and chunk_index = 0",
+            "select count(*) from knowledge_chunk where document_id = ? and document_version_id = ? and chunk_index = 0",
             Integer.class,
-            imported.documentId()
+            imported.documentId(),
+            imported.versionId()
         )).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+            "select current_version_id from knowledge_document where id = ?",
+            java.util.UUID.class,
+            imported.documentId()
+        )).isEqualTo(imported.versionId());
         assertThat(citations).singleElement().satisfies(citation -> {
             assertThat(citation.documentId()).isEqualTo(imported.documentId());
             assertThat(citation.title()).isEqualTo("手册");

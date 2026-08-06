@@ -1,5 +1,6 @@
 package com.opspilot.knowledge.support;
 
+import com.opspilot.knowledge.core.ingest.ParsedDocument;
 import com.opspilot.knowledge.exception.InvalidKnowledgeDocumentException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -12,13 +13,17 @@ import org.springframework.ai.reader.tika.TikaDocumentReader;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.stereotype.Component;
 
-/** 只负责把受支持文件变成规范文本，不承担大小、去重和持久化职责。 */
+/**
+ * OpsPilot 的 Tika/Markdown 解析 Adapter，只负责把受支持文件变成公共内核的规范文本。
+ * 文件大小、去重和持久化由导入服务负责，避免 Parser 混入业务事务语义。
+ */
 @Component
-public class DocumentParser {
+public class DocumentParser implements com.opspilot.knowledge.core.port.DocumentParser {
 
     private static final Pattern FIRST_MARKDOWN_TITLE = Pattern.compile("(?m)^#\\s+(.+?)\\s*$");
 
-    public ParsedKnowledgeDocument parse(String filename, byte[] bytes) {
+    @Override
+    public ParsedDocument parse(String filename, byte[] bytes) {
         String extension = extension(filename);
         return switch (extension) {
             case "md", "markdown" -> parseMarkdown(filename, bytes);
@@ -27,15 +32,15 @@ public class DocumentParser {
         };
     }
 
-    private ParsedKnowledgeDocument parseMarkdown(String filename, byte[] bytes) {
+    private ParsedDocument parseMarkdown(String filename, byte[] bytes) {
         String content = decodeUtf8(bytes).strip();
         ensureNotEmpty(content);
         Matcher titleMatcher = FIRST_MARKDOWN_TITLE.matcher(content);
         String title = titleMatcher.find() ? titleMatcher.group(1).strip() : baseName(filename);
-        return new ParsedKnowledgeDocument(title, filename, content);
+        return new ParsedDocument(title, filename, content);
     }
 
-    private ParsedKnowledgeDocument parsePdf(String filename, byte[] bytes) {
+    private ParsedDocument parsePdf(String filename, byte[] bytes) {
         if (!hasPdfSignature(bytes)) {
             throw new InvalidKnowledgeDocumentException("PDF 文件头不合法");
         }
@@ -53,7 +58,7 @@ public class DocumentParser {
                 .orElse("")
                 .strip();
             ensureNotEmpty(content);
-            return new ParsedKnowledgeDocument(baseName(filename), filename, content);
+            return new ParsedDocument(baseName(filename), filename, content);
         } catch (InvalidKnowledgeDocumentException exception) {
             throw exception;
         } catch (RuntimeException exception) {

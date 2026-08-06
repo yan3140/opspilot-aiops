@@ -28,6 +28,7 @@ spring:
       type: ${OPSPILOT_VECTOR_STORE_TYPE:none}
       pgvector:
         table-name: knowledge_chunk
+        id-type: text
         dimensions: 1536
         distance-type: cosine-distance
         index-type: hnsw

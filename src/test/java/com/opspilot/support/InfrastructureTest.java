@@ -140,7 +140,7 @@ class InfrastructureTest {
             from information_schema.columns
             where table_schema = 'public'
               and table_name = 'knowledge_chunk'
-              and column_name in ('id', 'content', 'metadata', 'embedding', 'document_id', 'chunk_index')
+              and column_name in ('id', 'content', 'metadata', 'embedding', 'document_id', 'document_version_id', 'chunk_index')
             """,
             resultSet -> {
                 Map<String, String> result = new java.util.HashMap<>();
@@ -152,11 +152,12 @@ class InfrastructureTest {
         );
 
         assertThat(columnTypes)
-            .containsEntry("id", "uuid")
+            .containsEntry("id", "text")
             .containsEntry("content", "text")
             .containsEntry("metadata", "jsonb")
             .containsEntry("embedding", "USER-DEFINED")
             .containsEntry("document_id", "bigint")
+            .containsEntry("document_version_id", "uuid")
             .containsEntry("chunk_index", "integer");
         assertThat(jdbcTemplate.queryForObject(
             """
@@ -200,7 +201,8 @@ class InfrastructureTest {
             "payment-recovery",
             "prod",
             "DatabaseUnavailable",
-            Map.of("case", UUID.randomUUID().toString())
+            // zone 参与指纹计算，保证原生 Redis 跨次测试运行时不会复用固定指纹。
+            Map.of("zone", UUID.randomUUID().toString())
         );
         AlertFingerprint fingerprint = AlertFingerprint.from(alert);
 

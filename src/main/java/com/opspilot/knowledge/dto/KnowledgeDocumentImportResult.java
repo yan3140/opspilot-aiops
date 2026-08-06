@@ -1,11 +1,16 @@
 package com.opspilot.knowledge.dto;
 
-/** chunkCount 表示本次新写入的分块数；重复文档不会再次向量化，因此为 0。 */
+import com.opspilot.knowledge.core.domain.DocumentVersionStatus;
+import java.util.UUID;
+
+/** 上传结果必须说明实际发布版本，避免客户端把逻辑文档误当成可立即检索的内容。 */
 public record KnowledgeDocumentImportResult(
     long documentId,
     String title,
     String source,
-    int chunkCount,
-    boolean duplicate
+    Integer chunkCount,
+    boolean duplicate,
+    UUID versionId,
+    DocumentVersionStatus status
 ) {
 }

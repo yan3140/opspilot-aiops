@@ -88,6 +88,7 @@ class AlertAcceptedConsumerTest {
             {"eventId":"%s","alertId":%d,"service":"%s"}
             """.formatted(eventId, alert.id(), incoming.service());
 
+        awaitListenerAssignment();
         kafkaTemplate.send(KafkaTopics.ALERT_ACCEPTED, incoming.service(), payload).get();
 
         await(Duration.ofSeconds(10), () -> diagnosisTaskRepository.countBySourceEventId(eventId) == 1);
@@ -163,6 +164,15 @@ class AlertAcceptedConsumerTest {
             Thread.sleep(100);
         }
         assertThat(condition.getAsBoolean()).as("condition became true before timeout").isTrue();
+    }
+
+    /**
+     * 测试环境使用 auto.offset.reset=latest；若在分区分配完成前发送消息，监听器会从消息之后开始消费。
+     * 显式等待分配完成，确保此测试验证的是消费语义而非容器启动时序。
+     */
+    private void awaitListenerAssignment() throws InterruptedException {
+        await(Duration.ofSeconds(10), () -> listenerRegistry.getListenerContainers().stream()
+            .anyMatch(container -> container.isRunning() && !container.getAssignedPartitions().isEmpty()));
     }
 
     private ConsumerRecord<String, String> awaitRecord(

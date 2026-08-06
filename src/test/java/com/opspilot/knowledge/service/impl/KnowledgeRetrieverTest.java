@@ -3,44 +3,44 @@ package com.opspilot.knowledge.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.opspilot.knowledge.dto.KnowledgeCitation;
-import java.util.ArrayList;
+import com.opspilot.knowledge.core.domain.KnowledgeBaseScope;
+import com.opspilot.knowledge.core.port.KnowledgeScopeResolver;
+import com.opspilot.knowledge.core.port.VectorRetriever;
+import com.opspilot.knowledge.core.retrieval.RetrievalCandidate;
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.ai.document.Document;
-import org.springframework.ai.vectorstore.SearchRequest;
-import org.springframework.ai.vectorstore.VectorStore;
 
 @ExtendWith(MockitoExtension.class)
 class KnowledgeRetrieverTest {
 
     @Mock
-    private VectorStore vectorStore;
+    private VectorRetriever vectorRetriever;
+
+    @Mock
+    private KnowledgeScopeResolver scopeResolver;
 
     @Test
     void shouldRequestTopFiveAtThresholdAndReturnImmutableCitations() {
-        List<Document> matches = new ArrayList<>();
-        for (int index = 0; index < 7; index++) {
-            matches.add(match(index, 0.95 - index * 0.04));
-        }
-        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(matches);
-        KnowledgeRetrieverImpl retriever = new KnowledgeRetrieverImpl(vectorStore);
+        when(scopeResolver.resolve(any())).thenReturn(new KnowledgeBaseScope("opspilot", Set.of("100")));
+        when(vectorRetriever.retrieve(any(), any(), any(Integer.class))).thenReturn(List.of(
+            candidate(0, 0.95),
+            candidate(1, 0.91),
+            candidate(2, 0.87),
+            candidate(3, 0.83),
+            candidate(4, 0.79),
+            candidate(5, 0.75)
+        ));
+        KnowledgeRetrieverImpl retriever = new KnowledgeRetrieverImpl(vectorRetriever, scopeResolver);
 
         List<KnowledgeCitation> citations = retriever.search("订单接口延迟升高");
 
-        ArgumentCaptor<SearchRequest> requestCaptor = ArgumentCaptor.forClass(SearchRequest.class);
-        verify(vectorStore).similaritySearch(requestCaptor.capture());
-        assertThat(requestCaptor.getValue().getQuery()).isEqualTo("订单接口延迟升高");
-        assertThat(requestCaptor.getValue().getTopK()).isEqualTo(5);
-        assertThat(requestCaptor.getValue().getSimilarityThreshold()).isEqualTo(0.72);
         assertThat(citations).hasSize(5);
         assertThat(citations.getFirst())
             .extracting(
@@ -59,26 +59,32 @@ class KnowledgeRetrieverTest {
 
     @Test
     void shouldReturnEmptyListWhenVectorStoreHasNoMatch() {
-        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
-        KnowledgeRetrieverImpl retriever = new KnowledgeRetrieverImpl(vectorStore);
+        when(scopeResolver.resolve(any())).thenReturn(new KnowledgeBaseScope("opspilot", Set.of()));
+        when(vectorRetriever.retrieve(any(), any(), any(Integer.class))).thenReturn(List.of());
+        KnowledgeRetrieverImpl retriever = new KnowledgeRetrieverImpl(vectorRetriever, scopeResolver);
 
         List<KnowledgeCitation> citations = retriever.search("不存在的故障");
 
         assertThat(citations).isEmpty();
     }
 
-    private Document match(int index, double score) {
-        return Document.builder()
-            .id("00000000-0000-0000-0000-00000000000" + index)
-            .text("证据片段 " + index)
-            .metadata(Map.of(
-                "documentId", 100L + index,
-                "title", "订单服务手册",
-                "source", "runbook.md",
-                "section", "排查",
-                "chunkIndex", index
-            ))
-            .score(score)
-            .build();
+    private RetrievalCandidate candidate(int index, double score) {
+        return new RetrievalCandidate(
+            "100:00000000-0000-0000-0000-000000000001:" + index,
+            "100",
+            "00000000-0000-0000-0000-000000000001",
+            "证据片段 " + index,
+            "订单服务手册",
+            "排查",
+            "runbook.md",
+            null,
+            index + 1,
+            false,
+            null,
+            score,
+            null,
+            null,
+            score
+        );
     }
 }

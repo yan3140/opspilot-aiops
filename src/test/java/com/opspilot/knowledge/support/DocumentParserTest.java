@@ -3,6 +3,7 @@ package com.opspilot.knowledge.support;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.opspilot.knowledge.core.ingest.ParsedDocument;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -20,7 +21,7 @@ class DocumentParserTest {
     void shouldParseMarkdownAndUseFirstHeadingAsTitle() {
         byte[] bytes = "# 订单服务运行手册\n\n## 排查\n检查连接池。".getBytes(StandardCharsets.UTF_8);
 
-        ParsedKnowledgeDocument parsed = parser.parse("runbook.md", bytes);
+        ParsedDocument parsed = parser.parse("runbook.md", bytes);
 
         assertThat(parsed.title()).isEqualTo("订单服务运行手册");
         assertThat(parsed.source()).isEqualTo("runbook.md");
@@ -31,7 +32,7 @@ class DocumentParserTest {
     void shouldExtractTextFromPdfWithTika() throws Exception {
         byte[] bytes = createPdf("Database recovery guide");
 
-        ParsedKnowledgeDocument parsed = parser.parse("database-recovery.pdf", bytes);
+        ParsedDocument parsed = parser.parse("database-recovery.pdf", bytes);
 
         assertThat(parsed.title()).isEqualTo("database-recovery");
         assertThat(parsed.source()).isEqualTo("database-recovery.pdf");
