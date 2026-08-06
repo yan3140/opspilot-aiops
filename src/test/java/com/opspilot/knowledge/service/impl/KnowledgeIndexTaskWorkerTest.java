@@ -47,6 +47,7 @@ class KnowledgeIndexTaskWorkerTest {
 
         worker.process(task);
 
+        verify(stateService).markKeywordReady(task.id());
         verify(vectorStore).add(List.of());
         verify(stateService).complete(task.id());
     }

@@ -1,10 +1,12 @@
 package com.opspilot.knowledge.service.impl;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.opspilot.knowledge.core.domain.DocumentVersionStatus;
 import com.opspilot.knowledge.entity.KnowledgeDocumentEntity;
 import com.opspilot.knowledge.entity.KnowledgeDocumentVersionEntity;
 import com.opspilot.knowledge.entity.KnowledgeIndexTaskEntity;
@@ -55,6 +57,28 @@ class KnowledgeIndexTaskStateServiceTest {
 
         verify(documentRepository, never()).updateById(any(KnowledgeDocumentEntity.class));
         verify(versionRepository).updateById(oldVersion);
+        verify(taskRepository).updateById(task);
+    }
+
+    @Test
+    void shouldPublishKeywordReadyVersionWhenVectorTaskEventuallyDeadLetters() {
+        KnowledgeDocumentEntity document = KnowledgeDocumentEntity.create("upload://doc", "hash", "手册", "内容");
+        ReflectionTestUtils.setField(document, "id", 10L);
+        KnowledgeDocumentVersionEntity version = version(10L, 1);
+        version.startIndexing();
+        version.markKeywordReady();
+        KnowledgeIndexTaskEntity task = KnowledgeIndexTaskEntity.index(10L, version.id());
+        task.claim("worker-1");
+        task.claim("worker-2");
+        task.claim("worker-3");
+        when(taskRepository.selectById(task.id())).thenReturn(task);
+        when(versionRepository.selectById(version.id())).thenReturn(version);
+        when(documentRepository.selectById(10L)).thenReturn(document);
+
+        stateService().fail(task.id(), "embedding unavailable");
+
+        assertThat(version.status()).isEqualTo(DocumentVersionStatus.PARTIAL_READY);
+        verify(documentRepository).updateById(document);
         verify(taskRepository).updateById(task);
     }
 

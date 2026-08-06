@@ -55,6 +55,7 @@ public class KnowledgeIndexTaskWorker {
             if (version == null) {
                 throw new IllegalStateException("索引任务引用的文档版本不存在");
             }
+            stateService.markKeywordReady(task.id());
             List<Document> chunks = chunker.chunk(
                 version.documentId(), version.id(), version.title(), version.sourceUri(), version.content()
             );

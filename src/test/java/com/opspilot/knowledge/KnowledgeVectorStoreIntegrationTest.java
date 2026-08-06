@@ -10,6 +10,11 @@ import com.opspilot.knowledge.service.impl.KnowledgeIndexTaskStateService;
 import com.opspilot.knowledge.service.impl.KnowledgeIndexTaskWorker;
 import com.opspilot.knowledge.repository.KnowledgeDocumentVersionRepository;
 import com.opspilot.knowledge.support.KnowledgeChunker;
+import com.opspilot.knowledge.support.PostgresKeywordRetriever;
+import com.opspilot.knowledge.core.domain.KnowledgeBaseScope;
+import com.opspilot.knowledge.core.retrieval.ContextBudget;
+import com.opspilot.knowledge.core.retrieval.RetrievalMode;
+import com.opspilot.knowledge.core.retrieval.RetrievalQuery;
 import com.opspilot.support.TestInfrastructureConfiguration;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -54,6 +59,9 @@ class KnowledgeVectorStoreIntegrationTest {
 
     @Autowired
     private VectorStore vectorStore;
+
+    @Autowired
+    private PostgresKeywordRetriever keywordRetriever;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -104,6 +112,59 @@ class KnowledgeVectorStoreIntegrationTest {
             assertThat(citation.source()).startsWith("upload://").endsWith("/runbook.md");
             assertThat(citation.section()).isEqualTo("手册");
             assertThat(citation.similarity()).isGreaterThanOrEqualTo(0.72);
+        });
+    }
+
+    @Test
+    void shouldRetrieveExactErrorCodeFromCurrentKeywordReadyVersion() {
+        MockMultipartFile file = new MockMultipartFile(
+            "file",
+            "database-runbook.md",
+            "text/markdown",
+            "# 数据库连接池\n出现 HIKARI_POOL_EXHAUSTED 时，检查 scoped-connection-leak。".getBytes(StandardCharsets.UTF_8)
+        );
+        KnowledgeDocumentImportResult imported = documentService.importDocument(file);
+        MockMultipartFile outOfScopeFile = new MockMultipartFile(
+            "file",
+            "other-runbook.md",
+            "text/markdown",
+            "# 其他服务\nHIKARI_POOL_EXHAUSTED 对应 out-of-scope-runbook。".getBytes(StandardCharsets.UTF_8)
+        );
+        documentService.importDocument(outOfScopeFile);
+        var tasks = taskStateService.claimAvailable("keyword-integration-test", 10);
+        assertThat(tasks).hasSize(2);
+        KnowledgeIndexTaskWorker worker = new KnowledgeIndexTaskWorker(
+            taskStateService, versionRepository, chunker, vectorStore
+        );
+        tasks.forEach(worker::process);
+
+        RetrievalQuery query = new RetrievalQuery(
+            "opspilot",
+            "HIKARI_POOL_EXHAUSTED",
+            java.util.Map.of("service", "database"),
+            java.util.Map.of(),
+            RetrievalMode.EXACT,
+            5,
+            10,
+            new ContextBudget(8_192, 1_024, 512),
+            "keyword-trace"
+        );
+        var candidates = keywordRetriever.retrieve(
+            query,
+            new KnowledgeBaseScope("opspilot", java.util.Set.of(Long.toString(imported.documentId()))),
+            10
+        );
+
+        assertThat(jdbcTemplate.queryForObject(
+            "select keyword_availability from knowledge_document_version where id = ?",
+            String.class,
+            imported.versionId()
+        )).isEqualTo("READY");
+        assertThat(candidates).singleElement().satisfies(candidate -> {
+            assertThat(candidate.content()).contains("HIKARI_POOL_EXHAUSTED");
+            assertThat(candidate.content()).contains("scoped-connection-leak");
+            assertThat(candidate.keywordRank()).isEqualTo(1);
+            assertThat(candidate.exactMatch()).isTrue();
         });
     }
 

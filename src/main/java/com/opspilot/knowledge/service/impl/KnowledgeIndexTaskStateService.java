@@ -72,6 +72,15 @@ public class KnowledgeIndexTaskStateService implements KnowledgeIndexTaskService
         taskRepository.updateById(task);
     }
 
+    /** 关键词索引是 PostgreSQL 维护的 pg_trgm 索引，确认版本字段已落库后即可独立标记 READY。 */
+    @Transactional
+    public void markKeywordReady(UUID taskId) {
+        KnowledgeIndexTaskEntity task = requireTask(taskId);
+        KnowledgeDocumentVersionEntity version = requireVersion(task.documentVersionId());
+        version.markKeywordReady();
+        versionRepository.updateById(version);
+    }
+
     @Transactional
     public void fail(UUID taskId, String error) {
         KnowledgeIndexTaskEntity task = requireTask(taskId);
@@ -80,6 +89,13 @@ public class KnowledgeIndexTaskStateService implements KnowledgeIndexTaskService
             KnowledgeDocumentVersionEntity version = requireVersion(task.documentVersionId());
             version.markVectorFailed();
             versionRepository.updateById(version);
+            if (version.status().isUsable()) {
+                KnowledgeDocumentEntity document = requireDocument(task.documentId());
+                if (shouldPublish(document, version)) {
+                    document.publish(version.id());
+                    documentRepository.updateById(document);
+                }
+            }
         }
         taskRepository.updateById(task);
     }

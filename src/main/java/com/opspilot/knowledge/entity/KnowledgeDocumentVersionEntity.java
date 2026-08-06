@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.opspilot.knowledge.core.domain.DocumentVersionStatus;
 import com.opspilot.knowledge.core.domain.IndexAvailability;
+import com.opspilot.knowledge.core.domain.IndexAvailabilityPolicy;
 import com.opspilot.knowledge.core.domain.IndexAvailabilityState;
 import com.opspilot.knowledge.core.domain.IndexIdentity;
 import com.opspilot.knowledge.core.domain.IndexProfile;
@@ -17,6 +18,8 @@ import java.util.UUID;
  */
 @TableName("knowledge_document_version")
 public class KnowledgeDocumentVersionEntity {
+
+    private static final IndexAvailabilityPolicy AVAILABILITY_POLICY = new IndexAvailabilityPolicy(true, false, true);
 
     @TableId(type = IdType.INPUT)
     private UUID id;
@@ -49,13 +52,13 @@ public class KnowledgeDocumentVersionEntity {
         String content,
         String sourceUri
     ) {
-        IndexProfile profile = new IndexProfile(false, true);
+        IndexProfile profile = new IndexProfile(true, true);
         IndexIdentity identity = new IndexIdentity(
             "spring-ai",
             "configured-at-runtime",
             1536,
             "markdown-heading-v1",
-            "not-enabled-v1"
+            "pg-trgm-v1"
         );
         IndexAvailability availability = IndexAvailability.from(
             profile,
@@ -107,17 +110,32 @@ public class KnowledgeDocumentVersionEntity {
 
     public void markVectorReady() {
         vectorAvailability = IndexAvailabilityState.READY;
-        transitionTo(DocumentVersionStatus.READY);
+        resolveIndexStatus();
+    }
+
+    /** pg_trgm 索引由 PostgreSQL 随数据写入维护，worker 只在版本可被关键词检索后确认可用性。 */
+    public void markKeywordReady() {
+        keywordAvailability = IndexAvailabilityState.READY;
+        resolveIndexStatus();
     }
 
     public void markVectorFailed() {
         vectorAvailability = IndexAvailabilityState.FAILED;
-        transitionTo(DocumentVersionStatus.FAILED);
+        resolveIndexStatus();
     }
 
     public void retryVectorIndex() {
         vectorAvailability = IndexAvailabilityState.PENDING;
-        transitionTo(DocumentVersionStatus.INDEXING);
+        resolveIndexStatus();
+    }
+
+    private void resolveIndexStatus() {
+        DocumentVersionStatus target = AVAILABILITY_POLICY.resolveStatus(
+            new IndexAvailability(keywordAvailability, vectorAvailability)
+        );
+        if (status != target) {
+            transitionTo(target);
+        }
     }
 
     private void transitionTo(DocumentVersionStatus target) {
