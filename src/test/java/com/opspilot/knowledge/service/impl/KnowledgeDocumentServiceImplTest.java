@@ -3,33 +3,31 @@ package com.opspilot.knowledge.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.inOrder;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.opspilot.knowledge.dto.KnowledgeDocumentImportResult;
 import com.opspilot.knowledge.entity.KnowledgeDocumentEntity;
 import com.opspilot.knowledge.entity.KnowledgeDocumentVersionEntity;
+import com.opspilot.knowledge.entity.KnowledgeIndexTaskEntity;
 import com.opspilot.knowledge.exception.InvalidKnowledgeDocumentException;
 import com.opspilot.knowledge.repository.KnowledgeDocumentRepository;
 import com.opspilot.knowledge.repository.KnowledgeDocumentVersionRepository;
+import com.opspilot.knowledge.repository.KnowledgeIndexTaskRepository;
 import com.opspilot.knowledge.support.DocumentParser;
 import com.opspilot.knowledge.support.KnowledgeChunker;
 import com.opspilot.knowledge.core.domain.DocumentVersionStatus;
 import com.opspilot.knowledge.core.ingest.ParsedDocument;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -44,6 +42,9 @@ class KnowledgeDocumentServiceImplTest {
     private KnowledgeDocumentVersionRepository versionRepository;
 
     @Mock
+    private KnowledgeIndexTaskRepository taskRepository;
+
+    @Mock
     private DocumentParser parser;
 
     @Mock
@@ -53,23 +54,12 @@ class KnowledgeDocumentServiceImplTest {
     private VectorStore vectorStore;
 
     @Test
-    void shouldCreateImmutableVersionAndPublishItOnlyAfterVectorWriteSucceeds() {
+    void shouldPersistReceivedVersionAndDurableIndexTaskWithoutCallingVectorStore() {
         byte[] bytes = "# 手册\n检查连接池".getBytes(StandardCharsets.UTF_8);
         MockMultipartFile file = new MockMultipartFile("file", "runbook.md", "text/markdown", bytes);
         ParsedDocument parsed = new ParsedDocument("手册", "runbook.md", "# 手册\n检查连接池");
         UUID versionId = UUID.randomUUID();
-        Document chunk = Document.builder()
-            .id("11:" + versionId + ":0")
-            .text("手册\n检查连接池")
-            .metadata(Map.of(
-                "documentId", 11L,
-                "documentVersionId", versionId.toString(),
-                "title", "手册",
-                "source", "runbook.md",
-                "section", "手册",
-                "chunkIndex", 0
-            ))
-            .build();
+        UUID taskId = UUID.randomUUID();
         when(repository.selectByContentHash(anyString())).thenReturn(Optional.empty());
         when(parser.parse("runbook.md", bytes)).thenReturn(parsed);
         when(repository.insert(any(KnowledgeDocumentEntity.class))).thenAnswer(invocation -> {
@@ -82,22 +72,26 @@ class KnowledgeDocumentServiceImplTest {
             ReflectionTestUtils.setField(inserted, "id", versionId);
             return 1;
         });
-        when(chunker.chunk(11L, versionId, parsed.title(), parsed.source(), parsed.content())).thenReturn(List.of(chunk));
+        when(taskRepository.insert(any(KnowledgeIndexTaskEntity.class))).thenAnswer(invocation -> {
+            KnowledgeIndexTaskEntity inserted = invocation.getArgument(0, KnowledgeIndexTaskEntity.class);
+            ReflectionTestUtils.setField(inserted, "id", taskId);
+            return 1;
+        });
         KnowledgeDocumentServiceImpl service = service();
 
         KnowledgeDocumentImportResult result = service.importDocument(file);
 
         assertThat(result.documentId()).isEqualTo(11L);
         assertThat(result.versionId()).isEqualTo(versionId);
-        assertThat(result.status()).isEqualTo(DocumentVersionStatus.READY);
-        assertThat(result.chunkCount()).isEqualTo(1);
+        assertThat(result.taskId()).isEqualTo(taskId);
+        assertThat(result.status()).isEqualTo(DocumentVersionStatus.RECEIVED);
+        assertThat(result.chunkCount()).isNull();
         assertThat(result.duplicate()).isFalse();
-        var ordered = inOrder(versionRepository, vectorStore, repository);
-        ordered.verify(versionRepository).updateById(any(KnowledgeDocumentVersionEntity.class));
-        ordered.verify(vectorStore).add(List.of(chunk));
-        ordered.verify(versionRepository).updateById(any(KnowledgeDocumentVersionEntity.class));
-        ordered.verify(repository).updateById(any(KnowledgeDocumentEntity.class));
-        verify(versionRepository, times(2)).updateById(any(KnowledgeDocumentVersionEntity.class));
+        verify(taskRepository).insert(any(KnowledgeIndexTaskEntity.class));
+        verify(chunker, never()).chunk(anyLong(), any(), anyString(), anyString(), anyString());
+        verify(vectorStore, never()).add(any());
+        verify(versionRepository, never()).updateById(any(KnowledgeDocumentVersionEntity.class));
+        verify(repository, never()).updateById(any(KnowledgeDocumentEntity.class));
     }
 
     @Test
@@ -117,6 +111,7 @@ class KnowledgeDocumentServiceImplTest {
         verify(parser, never()).parse(anyString(), any());
         verify(vectorStore, never()).add(any());
         verify(versionRepository, never()).insert(any(KnowledgeDocumentVersionEntity.class));
+        verify(taskRepository, never()).insert(any(KnowledgeIndexTaskEntity.class));
     }
 
     @Test
@@ -137,6 +132,6 @@ class KnowledgeDocumentServiceImplTest {
     }
 
     private KnowledgeDocumentServiceImpl service() {
-        return new KnowledgeDocumentServiceImpl(repository, versionRepository, parser, chunker, vectorStore);
+        return new KnowledgeDocumentServiceImpl(repository, versionRepository, taskRepository, parser);
     }
 }

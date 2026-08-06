@@ -6,6 +6,10 @@ import com.opspilot.knowledge.dto.KnowledgeCitation;
 import com.opspilot.knowledge.dto.KnowledgeDocumentImportResult;
 import com.opspilot.knowledge.service.KnowledgeDocumentService;
 import com.opspilot.knowledge.service.KnowledgeRetriever;
+import com.opspilot.knowledge.service.impl.KnowledgeIndexTaskStateService;
+import com.opspilot.knowledge.service.impl.KnowledgeIndexTaskWorker;
+import com.opspilot.knowledge.repository.KnowledgeDocumentVersionRepository;
+import com.opspilot.knowledge.support.KnowledgeChunker;
 import com.opspilot.support.TestInfrastructureConfiguration;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -16,6 +20,7 @@ import org.springframework.ai.embedding.Embedding;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.embedding.EmbeddingRequest;
 import org.springframework.ai.embedding.EmbeddingResponse;
+import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -26,7 +31,8 @@ import org.springframework.mock.web.MockMultipartFile;
 
 @SpringBootTest(properties = {
     "spring.ai.vectorstore.type=pgvector",
-    "spring.ai.model.embedding=none"
+    "spring.ai.model.embedding=none",
+    "opspilot.knowledge.index-worker.enabled=false"
 })
 @Import({TestInfrastructureConfiguration.class, KnowledgeVectorStoreIntegrationTest.EmbeddingTestConfiguration.class})
 class KnowledgeVectorStoreIntegrationTest {
@@ -38,10 +44,22 @@ class KnowledgeVectorStoreIntegrationTest {
     private KnowledgeRetriever retriever;
 
     @Autowired
+    private KnowledgeIndexTaskStateService taskStateService;
+
+    @Autowired
+    private KnowledgeDocumentVersionRepository versionRepository;
+
+    @Autowired
+    private KnowledgeChunker chunker;
+
+    @Autowired
+    private VectorStore vectorStore;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    void shouldImportIntoRealPgVectorTableAndRetrieveTraceableCitation() {
+    void shouldImportThenIndexIntoRealPgVectorTableAndRetrieveTraceableCitation() {
         MockMultipartFile file = new MockMultipartFile(
             "file",
             "runbook.md",
@@ -50,11 +68,20 @@ class KnowledgeVectorStoreIntegrationTest {
         );
 
         KnowledgeDocumentImportResult imported = documentService.importDocument(file);
+        assertThat(imported.versionId()).isNotNull();
+        assertThat(imported.taskId()).isNotNull();
+        assertThat(imported.status()).isEqualTo(com.opspilot.knowledge.core.domain.DocumentVersionStatus.RECEIVED);
+        assertThat(imported.chunkCount()).isNull();
+        assertThat(jdbcTemplate.queryForObject(
+            "select status from knowledge_index_task where id = ?",
+            String.class,
+            imported.taskId()
+        )).isEqualTo("PENDING");
+        var tasks = taskStateService.claimAvailable("integration-test", 1);
+        assertThat(tasks).hasSize(1);
+        new KnowledgeIndexTaskWorker(taskStateService, versionRepository, chunker, vectorStore).process(tasks.getFirst());
         List<KnowledgeCitation> citations = retriever.search("手册\n检查连接池");
 
-        assertThat(imported.versionId()).isNotNull();
-        assertThat(imported.status()).isEqualTo(com.opspilot.knowledge.core.domain.DocumentVersionStatus.READY);
-        assertThat(imported.chunkCount()).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject(
             "select count(*) from knowledge_chunk where document_id = ? and document_version_id = ? and chunk_index = 0",
             Integer.class,
@@ -66,10 +93,15 @@ class KnowledgeVectorStoreIntegrationTest {
             java.util.UUID.class,
             imported.documentId()
         )).isEqualTo(imported.versionId());
+        assertThat(jdbcTemplate.queryForObject(
+            "select status from knowledge_document_version where id = ?",
+            String.class,
+            imported.versionId()
+        )).isEqualTo("READY");
         assertThat(citations).singleElement().satisfies(citation -> {
             assertThat(citation.documentId()).isEqualTo(imported.documentId());
             assertThat(citation.title()).isEqualTo("手册");
-            assertThat(citation.source()).isEqualTo("runbook.md");
+            assertThat(citation.source()).startsWith("upload://").endsWith("/runbook.md");
             assertThat(citation.section()).isEqualTo("手册");
             assertThat(citation.similarity()).isGreaterThanOrEqualTo(0.72);
         });

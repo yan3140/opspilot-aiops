@@ -11,6 +11,7 @@ public record KnowledgeDocumentImportResult(
     Integer chunkCount,
     boolean duplicate,
     UUID versionId,
-    DocumentVersionStatus status
+    DocumentVersionStatus status,
+    UUID taskId
 ) {
 }

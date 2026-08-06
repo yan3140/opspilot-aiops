@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+    PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+    "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.opspilot.knowledge.repository.KnowledgeIndexTaskRepository">
+    <resultMap id="knowledgeIndexTaskResultMap" type="com.opspilot.knowledge.entity.KnowledgeIndexTaskEntity">
+        <id property="id" column="id" typeHandler="com.opspilot.shared.persistence.UuidTypeHandler"/>
+        <result property="taskKey" column="task_key"/>
+        <result property="documentId" column="document_id"/>
+        <result property="documentVersionId" column="document_version_id" typeHandler="com.opspilot.shared.persistence.UuidTypeHandler"/>
+        <result property="operation" column="operation"/>
+        <result property="status" column="status"/>
+        <result property="attemptCount" column="attempt_count"/>
+        <result property="maxAttempts" column="max_attempts"/>
+        <result property="nextAttemptAt" column="next_attempt_at"/>
+        <result property="leaseOwner" column="lease_owner"/>
+        <result property="leaseExpiresAt" column="lease_expires_at"/>
+        <result property="lastError" column="last_error"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+        <result property="completedAt" column="completed_at"/>
+    </resultMap>
+
+    <!-- 仅在短事务中持锁领取；真正的 embedding 调用在事务外执行。 -->
+    <select id="claimAvailable" resultMap="knowledgeIndexTaskResultMap">
+        SELECT id, task_key, document_id, document_version_id, operation, status,
+               attempt_count, max_attempts, next_attempt_at, lease_owner, lease_expires_at,
+               last_error, created_at, updated_at, completed_at
+        FROM knowledge_index_task
+        WHERE status = 'PENDING'
+           OR (status = 'RETRY_WAIT' AND next_attempt_at &lt;= CURRENT_TIMESTAMP)
+           OR (status = 'RUNNING' AND lease_expires_at &lt;= CURRENT_TIMESTAMP)
+        ORDER BY next_attempt_at, created_at
+        FOR UPDATE SKIP LOCKED
+        LIMIT #{limit}
+    </select>
+</mapper>

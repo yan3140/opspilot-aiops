@@ -92,13 +92,32 @@ public class KnowledgeDocumentVersionEntity {
         return status;
     }
 
+    public Long documentId() { return documentId; }
+    public int versionNo() { return versionNo; }
+    public String title() { return title; }
+    public String content() { return content; }
+    public String sourceUri() { return sourceUri; }
+
     public void startIndexing() {
+        if (status == DocumentVersionStatus.INDEXING) {
+            return;
+        }
         transitionTo(DocumentVersionStatus.INDEXING);
     }
 
     public void markVectorReady() {
         vectorAvailability = IndexAvailabilityState.READY;
         transitionTo(DocumentVersionStatus.READY);
+    }
+
+    public void markVectorFailed() {
+        vectorAvailability = IndexAvailabilityState.FAILED;
+        transitionTo(DocumentVersionStatus.FAILED);
+    }
+
+    public void retryVectorIndex() {
+        vectorAvailability = IndexAvailabilityState.PENDING;
+        transitionTo(DocumentVersionStatus.INDEXING);
     }
 
     private void transitionTo(DocumentVersionStatus target) {
