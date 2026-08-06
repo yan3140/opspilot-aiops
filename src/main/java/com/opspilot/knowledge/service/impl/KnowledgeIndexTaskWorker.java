@@ -4,6 +4,7 @@ import com.opspilot.knowledge.entity.KnowledgeDocumentVersionEntity;
 import com.opspilot.knowledge.entity.KnowledgeIndexTaskEntity;
 import com.opspilot.knowledge.repository.KnowledgeDocumentVersionRepository;
 import com.opspilot.knowledge.support.KnowledgeChunker;
+import com.opspilot.knowledge.support.KnowledgeRetrievalMetrics;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -28,18 +29,21 @@ public class KnowledgeIndexTaskWorker {
     private final KnowledgeDocumentVersionRepository versionRepository;
     private final KnowledgeChunker chunker;
     private final VectorStore vectorStore;
+    private final KnowledgeRetrievalMetrics retrievalMetrics;
     private final String workerId = UUID.randomUUID().toString();
 
     public KnowledgeIndexTaskWorker(
         KnowledgeIndexTaskStateService stateService,
         KnowledgeDocumentVersionRepository versionRepository,
         KnowledgeChunker chunker,
-        VectorStore vectorStore
+        VectorStore vectorStore,
+        KnowledgeRetrievalMetrics retrievalMetrics
     ) {
         this.stateService = stateService;
         this.versionRepository = versionRepository;
         this.chunker = chunker;
         this.vectorStore = vectorStore;
+        this.retrievalMetrics = retrievalMetrics;
     }
 
     @Scheduled(fixedDelay = 500)
@@ -59,7 +63,10 @@ public class KnowledgeIndexTaskWorker {
             List<Document> chunks = chunker.chunk(
                 version.documentId(), version.id(), version.title(), version.sourceUri(), version.content()
             );
-            vectorStore.add(chunks);
+            retrievalMetrics.recordEmbedding(() -> {
+                vectorStore.add(chunks);
+                return null;
+            });
             stateService.complete(task.id());
         } catch (Exception exception) {
             LOG.warn("知识文档向量索引失败，taskId={}, error={}", task.id(), exception.toString());

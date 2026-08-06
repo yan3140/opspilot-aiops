@@ -2,6 +2,8 @@ package com.opspilot.knowledge;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.opspilot.diagnosis.tool.ToolInput;
+import com.opspilot.diagnosis.tool.impl.KnowledgeSearchTool;
 import com.opspilot.knowledge.dto.KnowledgeCitation;
 import com.opspilot.knowledge.dto.KnowledgeDocumentImportResult;
 import com.opspilot.knowledge.service.KnowledgeDocumentService;
@@ -10,6 +12,7 @@ import com.opspilot.knowledge.service.impl.KnowledgeIndexTaskStateService;
 import com.opspilot.knowledge.service.impl.KnowledgeIndexTaskWorker;
 import com.opspilot.knowledge.repository.KnowledgeDocumentVersionRepository;
 import com.opspilot.knowledge.support.KnowledgeChunker;
+import com.opspilot.knowledge.support.KnowledgeRetrievalMetrics;
 import com.opspilot.knowledge.support.PostgresKeywordRetriever;
 import com.opspilot.knowledge.core.domain.KnowledgeBaseScope;
 import com.opspilot.knowledge.core.retrieval.ContextBudget;
@@ -66,6 +69,12 @@ class KnowledgeVectorStoreIntegrationTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private KnowledgeRetrievalMetrics retrievalMetrics;
+
+    @Autowired
+    private KnowledgeSearchTool knowledgeSearchTool;
+
     @Test
     void shouldImportThenIndexIntoRealPgVectorTableAndRetrieveTraceableCitation() {
         MockMultipartFile file = new MockMultipartFile(
@@ -87,7 +96,9 @@ class KnowledgeVectorStoreIntegrationTest {
         )).isEqualTo("PENDING");
         var tasks = taskStateService.claimAvailable("integration-test", 1);
         assertThat(tasks).hasSize(1);
-        new KnowledgeIndexTaskWorker(taskStateService, versionRepository, chunker, vectorStore).process(tasks.getFirst());
+        new KnowledgeIndexTaskWorker(
+            taskStateService, versionRepository, chunker, vectorStore, retrievalMetrics
+        ).process(tasks.getFirst());
         var retrieval = retriever.retrieve(new RetrievalQuery(
             "opspilot",
             "手册\n检查连接池",
@@ -146,7 +157,7 @@ class KnowledgeVectorStoreIntegrationTest {
         var tasks = taskStateService.claimAvailable("keyword-integration-test", 10);
         assertThat(tasks).hasSize(2);
         KnowledgeIndexTaskWorker worker = new KnowledgeIndexTaskWorker(
-            taskStateService, versionRepository, chunker, vectorStore
+            taskStateService, versionRepository, chunker, vectorStore, retrievalMetrics
         );
         tasks.forEach(worker::process);
 
@@ -191,7 +202,9 @@ class KnowledgeVectorStoreIntegrationTest {
         KnowledgeDocumentImportResult imported = documentService.importDocument(file);
         var tasks = taskStateService.claimAvailable("hybrid-integration-test", 10);
         assertThat(tasks).hasSize(1);
-        new KnowledgeIndexTaskWorker(taskStateService, versionRepository, chunker, vectorStore).process(tasks.getFirst());
+        new KnowledgeIndexTaskWorker(
+            taskStateService, versionRepository, chunker, vectorStore, retrievalMetrics
+        ).process(tasks.getFirst());
 
         RetrievalQuery fullContextQuery = new RetrievalQuery(
             "opspilot", "连接池故障", java.util.Map.of(), java.util.Map.of(), RetrievalMode.FULL_CONTEXT,
@@ -213,6 +226,36 @@ class KnowledgeVectorStoreIntegrationTest {
             assertThat(citation.rrfScore()).isNotNull();
             assertThat(citation.finalScore()).isEqualTo(citation.rrfScore());
         });
+    }
+
+    @Test
+    void shouldExposePublishedCitationAndRetrievalFactsToDiagnosisEvidence() {
+        MockMultipartFile file = new MockMultipartFile(
+            "file",
+            "checkout-runbook.md",
+            "text/markdown",
+            "# Checkout runbook\nHigh latency investigation starts with connection-pool saturation."
+                .getBytes(StandardCharsets.UTF_8)
+        );
+        KnowledgeDocumentImportResult imported = documentService.importDocument(file);
+        var tasks = taskStateService.claimAvailable("diagnosis-tool-integration-test", 10);
+        assertThat(tasks).hasSize(1);
+        new KnowledgeIndexTaskWorker(
+            taskStateService, versionRepository, chunker, vectorStore, retrievalMetrics
+        ).process(tasks.getFirst());
+
+        var result = knowledgeSearchTool.execute(
+            new ToolInput(com.opspilot.diagnosis.support.AgentTestFixtures.profile())
+        );
+
+        assertThat(result.status()).isEqualTo(com.opspilot.diagnosis.tool.ToolResult.Status.SUCCEEDED);
+        assertThat(result.evidence()).anySatisfy(record ->
+            assertThat(record.metadata()).containsEntry("documentId", Long.toString(imported.documentId()))
+                .containsEntry("documentVersionId", imported.versionId().toString())
+                .containsEntry("requestedMode", "AUTO")
+                .containsEntry("selectedMode", "FULL_CONTEXT")
+                .containsEntry("degraded", "false")
+        );
     }
 
     @TestConfiguration(proxyBeanMethods = false)

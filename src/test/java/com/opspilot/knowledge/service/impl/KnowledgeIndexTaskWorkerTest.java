@@ -1,5 +1,6 @@
 package com.opspilot.knowledge.service.impl;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.verify;
@@ -9,6 +10,8 @@ import com.opspilot.knowledge.entity.KnowledgeDocumentVersionEntity;
 import com.opspilot.knowledge.entity.KnowledgeIndexTaskEntity;
 import com.opspilot.knowledge.repository.KnowledgeDocumentVersionRepository;
 import com.opspilot.knowledge.support.KnowledgeChunker;
+import com.opspilot.knowledge.support.KnowledgeRetrievalMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -41,8 +44,9 @@ class KnowledgeIndexTaskWorkerTest {
         KnowledgeIndexTaskEntity task = KnowledgeIndexTaskEntity.index(11L, versionId);
         when(versionRepository.selectById(versionId)).thenReturn(version);
         when(chunker.chunk(anyLong(), any(), any(), any(), any())).thenReturn(List.of());
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
         KnowledgeIndexTaskWorker worker = new KnowledgeIndexTaskWorker(
-            stateService, versionRepository, chunker, vectorStore
+            stateService, versionRepository, chunker, vectorStore, new KnowledgeRetrievalMetrics(meterRegistry)
         );
 
         worker.process(task);
@@ -50,5 +54,6 @@ class KnowledgeIndexTaskWorkerTest {
         verify(stateService).markKeywordReady(task.id());
         verify(vectorStore).add(List.of());
         verify(stateService).complete(task.id());
+        assertThat(meterRegistry.find("opspilot.knowledge.embedding.duration").timer()).isNotNull();
     }
 }
