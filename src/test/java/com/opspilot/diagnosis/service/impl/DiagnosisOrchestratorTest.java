@@ -40,6 +40,7 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -72,6 +73,24 @@ class DiagnosisOrchestratorTest {
         var parser = new AgentOutputParser();
         var validator = new AgentOutputValidator();
         var client = new FakeClient(replies);
+        var knowledgeInput = new AtomicReference<ToolInput>();
+        DiagnosisTool knowledgeTool = new DiagnosisTool() {
+            @Override
+            public String name() {
+                return "knowledge.search";
+            }
+
+            @Override
+            public ToolResult execute(ToolInput input) {
+                knowledgeInput.set(input);
+                return ToolResult.success(
+                    name(),
+                    List.of(com.opspilot.diagnosis.support.AgentTestFixtures.knowledge("")),
+                    Instant.now(),
+                    Instant.now()
+                );
+            }
+        };
         var workflow = new DiagnosisAgentGraphWorkflow(
             taskRepository,
             evidenceRepository,
@@ -82,7 +101,7 @@ class DiagnosisOrchestratorTest {
             new DiagnosisToolRegistry(List.of(
                 new FixedTool("metric.query", com.opspilot.diagnosis.support.AgentTestFixtures.metric("")),
                 new FixedTool("log.search", com.opspilot.diagnosis.support.AgentTestFixtures.log("")),
-                new FixedTool("knowledge.search", com.opspilot.diagnosis.support.AgentTestFixtures.knowledge(""))
+                knowledgeTool
             )),
             new AgentEvidenceRegistry(),
             new AgentEvidenceQualityEvaluator(),
@@ -106,6 +125,9 @@ class DiagnosisOrchestratorTest {
         assertThat(output.rootCauses()).hasSize(1);
         assertThat(task.status()).isEqualTo(DiagnosisStatus.SUCCEEDED);
         assertThat(workflow.mermaid()).contains("START --> profile");
+        assertThat(knowledgeInput.get().priorResults())
+            .extracting(ToolResult::toolName)
+            .containsExactly("metric.query", "log.search");
         verify(evidenceRepository, atLeastOnce()).insert(org.mockito.ArgumentMatchers.any(DiagnosisEvidenceEntity.class));
         verify(resultRepository).insert(org.mockito.ArgumentMatchers.any(DiagnosisResultEntity.class));
     }

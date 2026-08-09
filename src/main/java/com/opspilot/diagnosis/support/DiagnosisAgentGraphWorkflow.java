@@ -34,6 +34,8 @@ import com.opspilot.diagnosis.repository.DiagnosisEvidenceRepository;
 import com.opspilot.diagnosis.repository.DiagnosisResultRepository;
 import com.opspilot.diagnosis.repository.DiagnosisTaskRepository;
 import com.opspilot.diagnosis.tool.DiagnosisToolRegistry;
+import com.opspilot.diagnosis.tool.ToolCall;
+import com.opspilot.diagnosis.tool.ToolInput;
 import com.opspilot.diagnosis.tool.ToolResult;
 import com.opspilot.progress.service.ProgressEventService;
 import java.util.ArrayList;
@@ -264,12 +266,17 @@ public class DiagnosisAgentGraphWorkflow {
         var plan = toolPlanFactory.create(value(state, PROFILE, AlertProfile.class));
         var task = task(state);
         for (var call : plan.calls()) {
+            ToolCall effectiveCall = call;
             if ("knowledge.search".equals(call.toolName())) {
                 task.transitionTo(DiagnosisStatus.RETRIEVING_KNOWLEDGE, stateMachine, null);
                 taskRepository.updateById(task);
                 appendProgress(task, "RETRIEVING_KNOWLEDGE", "正在检索 RAG 知识库");
+                effectiveCall = new ToolCall(
+                    call.toolName(),
+                    new ToolInput(call.input().alertProfile(), results)
+                );
             }
-            results.add(toolRegistry.execute(call));
+            results.add(toolRegistry.execute(effectiveCall));
         }
         return Map.of(TOOL_RESULTS, results);
     }

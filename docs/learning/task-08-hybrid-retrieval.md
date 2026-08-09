@@ -253,3 +253,57 @@ D:\apache-maven-3.8.9\bin\mvn.cmd -B test
 1. **中等，约 1 小时：** 为 `KnowledgeRetrievalMetrics` 加 `SimpleMeterRegistry` 单测，验证三个来源都产生独立计时。验证方式：查询对应 `source` 的 Timer count 为 1。
 2. **中等，约 2 小时：** 建一个 20 条带人工相关性标记的 runbook 集，比较 `keywordWeight`、`vectorWeight`、RRF 常数 20/60/100 的 Recall@5 与 MRR。验证方式：输出可复现 CSV，不直接改默认配置。
 3. **偏难，约 3 小时：** 为关键词 SQL 增加 `EXPLAIN ANALYZE` 基准脚本并记录不同文档规模的查询计划。验证方式：确认索引路径与候选数增加时的延迟变化；该练习不能绕过版本发布过滤。
+
+## 13. 重点优化补充：诊断上下文多查询与二次融合
+
+### 13.1 为什么要补这一层
+
+原诊断工具只用 `service + ruleName + environment` 发出一次知识检索。Prometheus 和 Loki 已经先于 RAG 完成取证，但这些运行时症状没有参与检索，因此“连接池等待、下游超时、错误码”等更有区分度的词无法帮助召回。
+
+本次优化没有把观测数据写入知识库，也没有改文档切块或 Embedding。`DiagnosisAgentGraphWorkflow` 只在执行 `knowledge.search` 时，把已经完成的指标和日志 `ToolResult` 放入 `ToolInput.priorResults`；`KnowledgeQueryPlanner` 再确定性地产生最多四类查询：
+
+1. `ALERT`：服务、规则、环境，使用 `AUTO`。
+2. `METRIC`：服务和限长的指标症状，使用 `HYBRID`。
+3. `LOG`：服务和限长的日志症状，使用 `HYBRID`。
+4. `COMPOSITE`：告警、指标、日志的复合表达，使用 `HYBRID`。
+
+每类观测最多取三条证据，指标/日志查询最多 320 字符，复合查询最多 640 字符；相同查询文本会去重。这样查询数量和文本大小不会随日志量无限增长，也没有增加一次模型改写调用。
+
+### 13.2 二次 RRF 与可靠性
+
+每条查询内部仍由知识检索内核融合关键词和向量候选。`KnowledgeSearchTool` 在外层再按查询类型做一次加权 RRF：
+
+```text
+multiQueryScore(chunk) += queryWeight / (rrfRankConstant + rank)
+```
+
+聚合键是 `chunkId`。同一个 chunk 被告警、指标和复合查询共同命中时只保留一条证据，但获得三路倒数排名分；最后统一执行 `topK` 和单文档 chunk 上限。引用元数据新增 `queryTypes`、`matchedQueryCount`、`multiQueryRrfScore`、`requestedModes`、`selectedModes` 和 `failedQueryTypes`，原有文档 ID、版本 ID、chunk ID、来源和内层分数继续保留。
+
+单个查询抛出异常时只记录该通道失败，其他检索结果继续进入融合并标记 `degraded=true`；只有所有查询都失败时，知识工具才返回 `FAILED`，错误信息会列出失败查询类型。
+
+### 13.3 TDD 与实际验证
+
+本次实际经历了三轮 RED/GREEN：
+
+1. 新测试先因 `ToolInput` 不支持前序结果而编译失败，随后实现上下文传递和四类查询规划。
+2. 融合测试最初得到 `single, shared, shared`，证明存在重复且未提升多路命中；实现二次 RRF 后变为 `shared, single`。
+3. 单路异常测试最初使整个工具返回 `FAILED`；实现通道级隔离后，已有引用被保留并记录 `failedQueryTypes=LOG`。
+
+定向回归命令：
+
+```text
+JAVA_HOME=C:\Users\Ellen\.jdks\dragonwell-21.0.10
+D:\apache-maven-3.8.9\bin\mvn.cmd -B -Dtest=DiagnosisToolTest,DiagnosisOrchestratorTest,ToolPlanFactoryTest,DiagnosisToolRegistryTest,AgentEvidenceRegistryTest,AgentEvidenceQualityEvaluatorTest,DefaultAdaptiveRetrieverTest,RrfRankFusionTest,RetrievalQueryTest,KnowledgeRetrieverTest,KnowledgeRetrievalEvaluatorTest test
+```
+
+结果：23 tests run，0 failures，0 errors，0 skipped。
+
+真实 PostgreSQL/pgvector 验证使用当前已导入知识文档，覆盖两种输入。简短告警只执行 `ALERT` 查询，返回 4 条引用，总耗时约 `2811ms`；复杂告警加入模拟的 checkout 指标/日志症状后，四类查询全部执行，`ALERT=AUTO`，其余为 `HYBRID`，仍按最终 `topK` 返回 4 条去重引用。复杂场景排名前两条分别被三路查询共同命中，`multiQueryRrfScore` 约为 `0.05246` 和 `0.05188`，单路命中引用约为 `0.01587`，说明交叉支持确实影响最终排序。四路检索总耗时约 `3286ms`。随后对简短场景真实调用 Agent，模型产出 3 个根因和 6 个动作；因指标/日志缺失而按证据质量降级，置信度为 `0.211`。这些都是单次功能验证结果，不是并发性能或准确率结论。
+
+同一次环境检查还发现两个不属于本次 RAG 改动的既有前置问题：默认 Prometheus/Loki 地址指向 `localhost`；改为 VM 地址后客户端调用成功，但告警时间窗口内没有观测样本，因此四路验证使用了明确标记的模拟症状。Kafka 生产、消费和 lag 均正常，但生产 consumer 当前只创建 `PENDING` 诊断任务，没有生产组件调用 `DiagnosisOrchestrator.diagnose`；本次没有越界修改该启动链路。
+
+### 13.4 面试表达边界
+
+可以表述为：“我把单查询 RAG 改造成告警、指标、日志分开检索加复合检索，并用第二层加权 RRF 按 chunk 去重融合；单通道失败可降级，引用会记录命中查询和版本来源。真实 pgvector 功能验证中，多路命中 chunk 的融合分高于单路命中。”
+
+不能把本次 `3286ms` 写成 p95/p99，也不能声称召回率或准确率提升；这些必须使用固定标注集和多轮并发压测后再下结论。

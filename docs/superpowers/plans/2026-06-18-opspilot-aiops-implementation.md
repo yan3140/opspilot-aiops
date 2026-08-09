@@ -435,6 +435,63 @@ git add src/main/java/com/opspilot/knowledge src/test/java/com/opspilot/knowledg
 git commit -m "feat: ingest and retrieve operational knowledge"
 ```
 
+#### Task 8 重点优化：诊断上下文多查询检索与二次融合
+
+**状态：** 已完成实现与验证。该扩展只优化诊断阶段的 RAG 查询与引用汇总，不改变知识文档导入、切块、Embedding 和持久化协议。
+
+**问题与边界：**
+
+- 当前诊断只使用 `service + ruleName + environment` 做一次检索，Prometheus 指标和 Loki 日志虽然已经取证，但不会影响知识库召回。
+- 指标值、日志原文属于本次事故的运行时证据，不直接写入知识库；检索前只提取受控、限长的症状文本。
+- 本阶段不引入模型改写检索词，避免新增模型延迟、成本和不可重复性；先用确定性查询规划建立可测基线。
+
+**目标设计：**
+
+1. 保留告警语义查询：`service + ruleName + environment`，使用 `AUTO` 模式保留精确匹配和小知识库全文上下文能力。
+2. 当已获得观测证据时，分别生成指标症状查询和日志症状查询；查询文本只取有限条证据并限制长度，使用 `HYBRID` 模式执行关键词与向量召回。
+3. 再生成一条“告警 + 指标 + 日志”的复合查询，补充需要跨现象理解才能命中的知识块；对重复查询文本去重，并限制总查询数。
+4. 对各查询结果按 `chunkId` 做第二层加权 RRF：同一 chunk 被多路命中时只保留一条引用并获得更高融合分；最终继续遵守 `topK` 和单文档最大 chunk 数限制。
+5. 引用元数据必须记录命中的查询类型、命中查询数、融合分、各路检索模式及降级原因。单路检索失败时保留其他路结果并标记降级；全部失败时才返回工具失败。
+
+**Files:**
+
+- Modify: `src/main/java/com/opspilot/diagnosis/tool/ToolInput.java`
+- Modify: `src/main/java/com/opspilot/diagnosis/support/DiagnosisAgentGraphWorkflow.java`
+- Modify: `src/main/java/com/opspilot/diagnosis/tool/impl/KnowledgeSearchTool.java`
+- Create: `src/main/java/com/opspilot/diagnosis/support/KnowledgeQueryPlanner.java`
+- Test: `src/test/java/com/opspilot/diagnosis/tool/impl/DiagnosisToolTest.java`
+- Test: `src/test/java/com/opspilot/diagnosis/service/impl/DiagnosisOrchestratorTest.java`
+
+- [x] **Step 1: RED - 观测证据参与分开查询和复合查询**
+
+为知识检索工具补充行为测试：存在 Prometheus/Loki 证据时，必须产生告警、指标、日志和复合查询；没有观测证据时保持原单查询行为。
+
+- [x] **Step 2: GREEN - 实现受控查询规划和工作流上下文传递**
+
+让知识检索工具只接收已完成的前序工具结果，规范化空白并限制证据条数和查询长度；不得把运行时证据写入知识库。
+
+- [x] **Step 3: RED/GREEN - 实现跨查询融合、去重和引用元数据**
+
+测试并实现基于 `chunkId` 的第二层加权 RRF、`topK`、单文档 chunk 上限、确定性排序和多查询命中来源记录。
+
+- [x] **Step 4: RED/GREEN - 实现单路失败降级**
+
+一条查询失败时结果仍为成功且证据标记降级；所有查询失败时返回 `FAILED`，错误信息不得吞掉失败查询类型。
+
+- [x] **Step 5: 回归与真实诊断验证**
+
+Run: `mvn -B -Dtest=DiagnosisToolTest,DiagnosisOrchestratorTest test`
+
+再运行知识检索与 Agent 相关回归测试，并用已导入文档执行一组覆盖简短告警和复杂告警的真实诊断。只有记录实际命中率、引用完整率、延迟和失败数后，才能形成效果结论。
+
+**验收标准：**
+
+- Prometheus/Loki 的症状文本可在捕获到的检索请求中观察到，且分开查询与复合查询均实际执行。
+- 重复 chunk 最终只生成一条知识库证据，多路命中信息可追踪，排序稳定。
+- 任一检索通道失败不会丢弃其他通道已有引用，全部失败才使知识工具失败。
+- 每条知识库证据继续保留 `documentId`、`documentVersionId`、`chunkId` 和来源定位，不出现无引用诊断结论。
+- 查询数量、文本长度、最终 `topK` 和单文档 chunk 数均有硬上限，不因日志量放大模型输入和检索成本。
+
 ## 第三周：AI 编排、实时进度与演示工作台
 
 ### Task 9: 证据约束的 AI 诊断编排
