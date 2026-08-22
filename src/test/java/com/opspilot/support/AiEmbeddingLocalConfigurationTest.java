@@ -36,7 +36,7 @@ class AiEmbeddingLocalConfigurationTest {
         assertThat(environment.getProperty("opspilot.ai.agent.api-key")).isEqualTo("test-agent-key");
         assertThat(environment.getProperty("opspilot.ai.agent.responses-url"))
             .isEqualTo("https://api.wenwenai.org/v1/responses");
-        assertThat(environment.getProperty("opspilot.ai.agent.model")).isEqualTo("gpt-5.6");
+        assertThat(environment.getProperty("opspilot.ai.agent.model")).isEqualTo("gpt-5.4");
         assertThat(environment.getProperty("opspilot.ai.agent.reasoning-effort")).isEqualTo("medium");
         assertThat(environment.getProperty("opspilot.ai.agent.stream")).isEqualTo("false");
         assertThat(environment.getProperty("opspilot.ai.agent.store")).isEqualTo("false");

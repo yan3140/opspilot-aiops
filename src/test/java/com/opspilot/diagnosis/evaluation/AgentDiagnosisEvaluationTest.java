@@ -127,7 +127,7 @@ class AgentDiagnosisEvaluationTest {
             apiKey,
             firstNonBlank(System.getenv("OPSPILOT_AGENT_RESPONSES_URL"), envFileValue("OPSPILOT_AGENT_RESPONSES_URL"))
                 .orElse("https://api.wenwenai.org/v1/responses"),
-            firstNonBlank(System.getenv("OPSPILOT_AGENT_MODEL"), envFileValue("OPSPILOT_AGENT_MODEL")).orElse("gpt-5.6"),
+            firstNonBlank(System.getenv("OPSPILOT_AGENT_MODEL"), envFileValue("OPSPILOT_AGENT_MODEL")).orElse("gpt-5.4"),
             "You are an OpsPilot AI diagnosis assistant.",
             firstNonBlank(System.getenv("OPSPILOT_AGENT_REASONING_EFFORT"), envFileValue("OPSPILOT_AGENT_REASONING_EFFORT"))
                 .orElse("medium"),

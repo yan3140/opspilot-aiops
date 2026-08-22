@@ -10,6 +10,7 @@ import com.opspilot.diagnosis.dto.AgentDiagnosisOutput;
 import com.opspilot.diagnosis.dto.ScoredHypothesis;
 import com.opspilot.shared.persistence.JsonbTypeHandler;
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -62,10 +63,30 @@ public class DiagnosisResultEntity {
         entity.actions = output.recommendedActions().stream()
             .map(value -> OBJECT_MAPPER.convertValue(value, MAP_TYPE))
             .toList();
-        entity.citations = List.of();
+        entity.citations = citationMap(output);
         entity.confidence = output.confidence();
         entity.createdAt = Instant.now();
         return entity;
+    }
+
+    /**
+     * 引用映射必须和模型输出一起落库，否则详情页虽然有证据和引用字段，却无法跳回证据链。
+     * 这里不保存原始证据正文，只保存稳定的 evidenceId 和来源前缀，正文仍由 evidence 表提供。
+     */
+    private static List<Map<String, Object>> citationMap(AgentDiagnosisOutput output) {
+        var references = new LinkedHashSet<String>();
+        output.rootCauses().forEach(scored -> {
+            references.addAll(scored.hypothesis().supportingEvidenceRefs());
+            references.addAll(scored.hypothesis().contradictingEvidenceRefs());
+        });
+        output.recommendedActions().forEach(action -> references.addAll(action.evidenceRefs()));
+        return references.stream().map(DiagnosisResultEntity::citation).toList();
+    }
+
+    private static Map<String, Object> citation(String evidenceId) {
+        int separator = evidenceId.indexOf(':');
+        String source = separator > 0 ? evidenceId.substring(0, separator) : "unknown";
+        return Map.of("evidenceId", evidenceId, "source", source);
     }
 
     public Long id() {

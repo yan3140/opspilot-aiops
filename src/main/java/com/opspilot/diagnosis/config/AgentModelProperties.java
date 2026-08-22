@@ -26,12 +26,12 @@ public record AgentModelProperties(
 
     public AgentModelProperties {
         responsesUrl = defaultValue(responsesUrl, "https://api.wenwenai.org/v1/responses");
-        model = defaultValue(model, "gpt-5.6");
+        model = defaultValue(model, "gpt-5.4");
         instructions = defaultValue(instructions, "You are an OpsPilot AI diagnosis assistant.");
         reasoningEffort = defaultValue(reasoningEffort, "medium");
         userAgent = defaultValue(userAgent, "curl/8.9.1");
-        connectTimeout = connectTimeout == null ? Duration.ofSeconds(3) : connectTimeout;
-        readTimeout = readTimeout == null ? Duration.ofSeconds(20) : readTimeout;
+        connectTimeout = connectTimeout == null ? Duration.ofSeconds(10) : connectTimeout;
+        readTimeout = readTimeout == null ? Duration.ofSeconds(120) : readTimeout;
     }
 
     private static String defaultValue(String value, String fallback) {

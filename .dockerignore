@@ -1,0 +1,11 @@
+.git
+.idea
+.vscode
+.codex
+target/*
+demo/target/*
+!target/opspilot-aiops-0.0.1-SNAPSHOT.jar
+!demo/target/opspilot-demo-0.0.1-SNAPSHOT.jar
+*.log
+.env
+docs/opspilot-java-backend-resume-interview.md

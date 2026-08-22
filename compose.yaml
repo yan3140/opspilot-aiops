@@ -23,10 +23,10 @@ services:
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://${KAFKA_ADVERTISED_HOST:-192.168.25.129}:9092
+      KAFKA_LISTENERS: PLAINTEXT://:9092,EXTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://${KAFKA_ADVERTISED_HOST:-192.168.25.129}:9092
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
@@ -35,7 +35,7 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_HEAP_OPTS: -Xms256m -Xmx256m
     ports:
-      - "9092:9092"
+      - "9092:19092"
     volumes:
       - kafka_data:/tmp/kraft-combined-logs
     healthcheck:
@@ -50,6 +50,7 @@ services:
     ports:
       - "9093:9093"
     volumes:
+      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager_data:/alertmanager
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:9093/-/ready > /dev/null"]
@@ -63,6 +64,8 @@ services:
     ports:
       - "9090:9090"
     volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:9090/-/ready > /dev/null"]
@@ -77,6 +80,7 @@ services:
     ports:
       - "3100:3100"
     volumes:
+      - ./observability/loki/loki.yml:/etc/loki/local-config.yaml:ro
       - loki_data:/loki
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:3100/ready > /dev/null"]
@@ -90,6 +94,9 @@ services:
     ports:
       - "3000:3000"
     volumes:
+      - ./observability/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./observability/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./observability/grafana/dashboards:/etc/grafana/provisioned-dashboards:ro
       - grafana_data:/var/lib/grafana
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health > /dev/null"]
@@ -97,6 +104,57 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
+
+  opspilot:
+    build:
+      context: .
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      OPSPILOT_POSTGRES_HOST: postgres
+      OPSPILOT_POSTGRES_PORT: 5432
+      OPSPILOT_POSTGRES_DATABASE: ${POSTGRES_DB:-opspilot}
+      OPSPILOT_POSTGRES_USERNAME: ${POSTGRES_USER:-opspilot}
+      OPSPILOT_POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      OPSPILOT_REDIS_HOST: ${OPSPILOT_REDIS_HOST:-host.docker.internal}
+      OPSPILOT_REDIS_PORT: ${OPSPILOT_REDIS_PORT:-6379}
+      OPSPILOT_REDIS_PASSWORD: ${OPSPILOT_REDIS_PASSWORD:?set OPSPILOT_REDIS_PASSWORD in .env}
+      OPSPILOT_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      OPSPILOT_PROMETHEUS_URL: http://prometheus:9090
+      OPSPILOT_LOKI_URL: http://loki:3100
+      ZHIPU_KEY: ${ZHIPU_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPSPILOT_AGENT_RESPONSES_URL: ${OPSPILOT_AGENT_RESPONSES_URL:-https://api.wenwenai.org/v1/responses}
+      OPSPILOT_AGENT_MODEL: ${OPSPILOT_AGENT_MODEL:-gpt-5.4}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health > /dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+
+  demo:
+    build:
+      context: ./demo
+    environment:
+      SPRING_PROFILES_ACTIVE: demo
+      DEMO_SERVER_PORT: 18081
+    ports:
+      - "18081:18081"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:18081/actuator/health > /dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
 
 volumes:
   postgres_data:

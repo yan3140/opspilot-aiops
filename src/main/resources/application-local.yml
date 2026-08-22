@@ -29,7 +29,9 @@ opspilot:
     agent:
       api-key: ${OPENAI_API_KEY:${OPSPILOT_AGENT_OPENAI_API_KEY:}}
       responses-url: ${OPSPILOT_AGENT_RESPONSES_URL:https://api.wenwenai.org/v1/responses}
-      model: ${OPSPILOT_AGENT_MODEL:gpt-5.6}
+      model: ${OPSPILOT_AGENT_MODEL:gpt-5.4}
+      connect-timeout: ${OPSPILOT_AGENT_CONNECT_TIMEOUT:10s}
+      read-timeout: ${OPSPILOT_AGENT_READ_TIMEOUT:120s}
       instructions: ${OPSPILOT_AGENT_INSTRUCTIONS:You are an OpsPilot AI diagnosis assistant.}
       reasoning-effort: ${OPSPILOT_AGENT_REASONING_EFFORT:medium}
       stream: ${OPSPILOT_AGENT_STREAM:false}

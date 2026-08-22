@@ -1,0 +1,4 @@
+.git
+target/*
+!target/opspilot-demo-0.0.1-SNAPSHOT.jar
+*.log

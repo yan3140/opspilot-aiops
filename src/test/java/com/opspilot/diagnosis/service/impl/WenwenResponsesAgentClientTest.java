@@ -85,7 +85,7 @@ class WenwenResponsesAgentClientTest {
         return new AgentModelProperties(
             "test-key",
             wireMock.baseUrl() + "/v1/responses",
-            "gpt-5.6",
+            "gpt-5.4",
             "instructions",
             "medium",
             false,
