@@ -32,16 +32,24 @@ public class KnowledgeSearchTool implements DiagnosisTool {
     private final KnowledgeRetriever knowledgeRetriever;
     private final KnowledgeRetrievalProperties retrievalProperties;
     private final KnowledgeQueryPlanner queryPlanner;
+    private final com.opspilot.knowledge.core.port.TokenCounter tokenCounter;
 
     @Autowired
     public KnowledgeSearchTool(
         KnowledgeRetriever knowledgeRetriever,
         KnowledgeRetrievalProperties retrievalProperties,
-        KnowledgeQueryPlanner queryPlanner
+        KnowledgeQueryPlanner queryPlanner,
+        com.opspilot.knowledge.core.port.TokenCounter tokenCounter
     ) {
         this.knowledgeRetriever = knowledgeRetriever;
         this.retrievalProperties = retrievalProperties;
         this.queryPlanner = queryPlanner;
+        this.tokenCounter = tokenCounter;
+    }
+
+    public KnowledgeSearchTool(KnowledgeRetriever retriever, KnowledgeRetrievalProperties properties,
+                               KnowledgeQueryPlanner planner) {
+        this(retriever, properties, planner, new com.opspilot.knowledge.support.OpsPilotTokenCounter());
     }
 
     /** 供不启动 Spring 容器的工具契约测试使用。 */
@@ -123,20 +131,13 @@ public class KnowledgeSearchTool implements DiagnosisTool {
             .sorted(Comparator.comparingDouble(FusedCitation::score).reversed()
                 .thenComparing(item -> item.citation().chunkId()))
             .toList();
-        var selected = new ArrayList<FusedCitation>();
-        Map<String, Integer> documentCounts = new LinkedHashMap<>();
-        for (var item : ranked) {
-            int count = documentCounts.getOrDefault(item.citation().documentId(), 0);
-            if (count >= retrievalProperties.maxChunksPerDocument()) {
-                continue;
-            }
-            selected.add(item);
-            documentCounts.put(item.citation().documentId(), count + 1);
-            if (selected.size() >= retrievalProperties.topK()) {
-                break;
-            }
-        }
-        return List.copyOf(selected);
+        // 子查询各自满足预算不代表合并后满足；这里再限一次，最终 Agent 还会扣除现场证据。
+        return com.opspilot.knowledge.core.retrieval.RankedContextSelector.select(ranked,
+            retrievalProperties.maxInputTokens() - retrievalProperties.reservedOutputTokens()
+                - retrievalProperties.safetyMarginTokens(),
+            retrievalProperties.topK(), retrievalProperties.maxChunksPerDocument(),
+            c -> c.citation().chunkId(), c -> c.citation().documentId(), c -> c.citation().content(),
+            c -> tokenCounter.countTokens(toRecord(c).toString()) + 8);
     }
 
     private FusionContext fusionContext(List<QueryExecution> executions, List<QueryFailure> failures) {
@@ -175,6 +176,8 @@ public class KnowledgeSearchTool implements DiagnosisTool {
         metadata.put("chunkId", citation.chunkId());
         metadata.put("requestedMode", retrieval.requestedMode().name());
         metadata.put("selectedMode", retrieval.selectedMode().name());
+        metadata.put("selectionReasons", retrieval.selectionReasons().stream().map(Enum::name)
+            .collect(java.util.stream.Collectors.joining(",")));
         metadata.put("degraded", String.valueOf(fused.context().degraded()));
         metadata.put("degradationReasons", String.join(",", fused.context().degradationReasons()));
         metadata.put("totalElapsedMillis", String.valueOf(fused.context().totalElapsedMillis()));

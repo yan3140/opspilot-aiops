@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.opspilot.alert.dto.AlertIngestionResult;
+import com.opspilot.alert.exception.AlertIngestionPendingException;
 import com.opspilot.alert.exception.AlertRateLimitedException;
 import com.opspilot.alert.service.AlertIngestionService;
 import org.junit.jupiter.api.Test;
@@ -115,6 +116,26 @@ class AlertWebhookControllerTest {
             .andExpect(status().isTooManyRequests())
             .andExpect(jsonPath("$.code").value("ALERT_RATE_LIMITED"))
             .andExpect(jsonPath("$.message").value("告警接入速率超过限制"));
+    }
+
+    @Test
+    void returns_service_unavailable_when_same_fingerprint_is_pending_persistence() throws Exception {
+        given(alertIngestionService.ingest(any())).willThrow(new AlertIngestionPendingException());
+
+        mockMvc.perform(post("/api/v1/alerts/webhook")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                      "service": "checkout",
+                      "environment": "prod",
+                      "rule": "HighLatency",
+                      "labels": {"zone": "cn-a"}
+                    }
+                    """))
+            .andExpect(status().isServiceUnavailable())
+            .andExpect(jsonPath("$.code").value("ALERT_INGESTION_PENDING"))
+            .andExpect(jsonPath("$.message").value("告警正在处理中，请稍后重试"))
+            .andExpect(jsonPath("$.data").doesNotExist());
     }
 
     @Test

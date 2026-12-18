@@ -345,6 +345,29 @@ class DiagnosisToolTest {
         return new KnowledgeRetrievalProperties(5, 10, 8_192, 1_024, 512, 60, 1.0, 1.0, 2);
     }
 
+    @Test
+    void mergedQueriesShareOneBudgetIncludingEvidenceMetadata() {
+        var retriever = org.mockito.Mockito.mock(KnowledgeRetriever.class);
+        org.mockito.Mockito.when(retriever.retrieve(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> {
+            RetrievalQuery query = invocation.getArgument(0);
+            String type = query.queryContext().get("queryType");
+            return new RetrievalResult(query.requestedMode(), RetrievalMode.HYBRID,
+                List.of(citation(type + ":v:0", type, type + "x".repeat(1600))), false, List.of(), 1, query.traceId());
+        });
+        var prior = ToolResult.success("metric.query",
+            List.of(com.opspilot.diagnosis.support.AgentTestFixtures.metric("")), Instant.now(), Instant.now());
+        var properties = new KnowledgeRetrievalProperties(5, 10, 4000, 200, 100, 60, 1, 1, 2);
+        var tool = new KnowledgeSearchTool(retriever, properties,
+            new com.opspilot.diagnosis.support.KnowledgeQueryPlanner(), String::length);
+
+        var result = tool.execute(new ToolInput(com.opspilot.diagnosis.support.AgentTestFixtures.profile(), List.of(prior)));
+
+        assertThat(result.status()).isEqualTo(ToolResult.Status.SUCCEEDED);
+        assertThat(result.evidence()).hasSize(1);
+        assertThat(result.evidence().stream().mapToLong(e -> e.toString().length() + 8).sum()).isLessThanOrEqualTo(3700);
+        assertThat(result.evidence().getFirst().content()).endsWith("x".repeat(1600));
+    }
+
     private com.opspilot.knowledge.core.domain.KnowledgeCitation citation(
         String chunkId,
         String documentId,

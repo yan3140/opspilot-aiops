@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.opspilot.knowledge.repository.KnowledgeReadRepository">
+    <select id="selectVectorVersionIds" resultType="java.lang.String">
+        SELECT v.id::text
+        FROM knowledge_document d JOIN knowledge_document_version v ON v.id = d.current_version_id
+        WHERE v.status IN ('READY', 'PARTIAL_READY') AND v.vector_availability = 'READY'
+        AND d.id::text IN
+        <foreach collection="documentIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+</mapper>

@@ -21,6 +21,22 @@ public class PublishedKnowledgeScopeResolver implements KnowledgeScopeResolver {
 
     @Override
     public KnowledgeBaseScope resolve(RetrievalQuery query) {
-        return new KnowledgeBaseScope(query.knowledgeBaseId(), documentRepository.selectPublishedDocumentIds());
+        if (!"opspilot".equals(query.knowledgeBaseId())) {
+            throw new IllegalArgumentException("未知知识库: " + query.knowledgeBaseId());
+        }
+        if (!query.filters().keySet().stream().allMatch("documentIds"::equals)) {
+            throw new IllegalArgumentException("不支持的硬过滤条件；服务、规则、环境请通过 queryContext 加权");
+        }
+        var published = documentRepository.selectPublishedDocumentIds();
+        if (!query.filters().containsKey("documentIds")) {
+            return new KnowledgeBaseScope(query.knowledgeBaseId(), published);
+        }
+        String explicit = query.filters().get("documentIds");
+        if (!explicit.matches("[1-9][0-9]*(,[1-9][0-9]*)*")) {
+            throw new IllegalArgumentException("documentIds 必须为逗号分隔的正整数");
+        }
+        var requested = new java.util.HashSet<>(java.util.List.of(explicit.split(",")));
+        requested.retainAll(published);
+        return new KnowledgeBaseScope(query.knowledgeBaseId(), requested);
     }
 }

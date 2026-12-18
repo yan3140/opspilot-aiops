@@ -1,85 +1,92 @@
 package com.opspilot.alert.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import com.opspilot.alert.dto.AlertPersistenceResult;
 import com.opspilot.alert.dto.IncomingAlert;
 import com.opspilot.alert.entity.AlertEntity;
-import com.opspilot.alert.entity.AlertOccurrenceEntity;
-import com.opspilot.alert.repository.AlertOccurrenceRepository;
 import com.opspilot.alert.repository.AlertRepository;
 import com.opspilot.alert.support.AlertFingerprint;
-import com.opspilot.event.repository.OutboxEventRepository;
 import com.opspilot.event.entity.OutboxEventEntity;
+import com.opspilot.event.repository.OutboxEventRepository;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
+import org.mockito.ArgumentCaptor;
 
 class AlertPersistenceServiceImplTest {
 
     private final AlertRepository alertRepository = mock(AlertRepository.class);
-    private final AlertOccurrenceRepository occurrenceRepository = mock(AlertOccurrenceRepository.class);
     private final OutboxEventRepository outboxRepository = mock(OutboxEventRepository.class);
     private final AlertPersistenceServiceImpl persistenceService = new AlertPersistenceServiceImpl(
         alertRepository,
-        occurrenceRepository,
         outboxRepository
     );
 
     @Test
-    void saves_an_accepted_alert_and_its_outbox_event_together() {
+    void save_or_find_inserts_alert_and_first_outbox_when_insert_returns_id() {
         IncomingAlert alert = incomingAlert();
-        given(alertRepository.insert(any(AlertEntity.class))).willAnswer(invocation -> {
-            AlertEntity inserted = invocation.getArgument(0, AlertEntity.class);
-            ReflectionTestUtils.setField(inserted, "id", 42L);
-            return 1;
-        });
+        AlertFingerprint fingerprint = AlertFingerprint.from(alert);
+        given(alertRepository.insertIgnoreConflictReturningId(any(AlertEntity.class))).willReturn(42L);
 
-        assertThat(persistenceService.saveAccepted(AlertFingerprint.from(alert), alert).alertId())
-            .isEqualTo(42L);
+        AlertPersistenceResult result = persistenceService.saveOrFind(fingerprint, alert);
 
-        verify(alertRepository).insert(any(AlertEntity.class));
-        verify(outboxRepository).insert(any(OutboxEventEntity.class));
-        verifyNoInteractions(occurrenceRepository);
+        assertThat(result).isEqualTo(AlertPersistenceResult.created(42L));
+        verify(alertRepository).insertIgnoreConflictReturningId(any(AlertEntity.class));
+        ArgumentCaptor<OutboxEventEntity> outboxCaptor = ArgumentCaptor.forClass(OutboxEventEntity.class);
+        verify(outboxRepository).insert(outboxCaptor.capture());
+        assertThat(outboxCaptor.getValue().service()).isEqualTo("checkout");
+        assertThat(outboxCaptor.getValue().payload()).containsEntry("alertId", 42L);
     }
 
     @Test
-    void records_an_occurrence_when_the_duplicate_alert_exists() {
+    void save_or_find_queries_existing_id_without_writing_outbox_on_fingerprint_conflict() {
         IncomingAlert alert = incomingAlert();
         AlertFingerprint fingerprint = AlertFingerprint.from(alert);
-        AlertEntity existingAlert = mock(AlertEntity.class);
-        given(alertRepository.selectByFingerprint(fingerprint.value())).willReturn(Optional.of(existingAlert));
-        given(existingAlert.id()).willReturn(42L);
+        given(alertRepository.insertIgnoreConflictReturningId(any(AlertEntity.class))).willReturn(null);
+        given(alertRepository.selectIdByFingerprint(fingerprint.value())).willReturn(42L);
 
-        assertThat(persistenceService.recordDuplicateOrRecover(fingerprint, alert).alertId()).isEqualTo(42L);
+        AlertPersistenceResult result = persistenceService.saveOrFind(fingerprint, alert);
 
-        verify(existingAlert).recordDuplicate();
-        verify(alertRepository).updateById(existingAlert);
-        verify(occurrenceRepository).insert(any(AlertOccurrenceEntity.class));
+        assertThat(result).isEqualTo(AlertPersistenceResult.existing(42L));
+        verify(alertRepository).insertIgnoreConflictReturningId(any(AlertEntity.class));
+        verify(alertRepository).selectIdByFingerprint(fingerprint.value());
         verifyNoInteractions(outboxRepository);
     }
 
     @Test
-    void recreates_the_alert_and_outbox_when_redis_says_duplicate_but_the_database_is_empty() {
+    void save_or_find_fails_explicitly_when_conflict_occurs_but_existing_id_cannot_be_found() {
         IncomingAlert alert = incomingAlert();
         AlertFingerprint fingerprint = AlertFingerprint.from(alert);
-        given(alertRepository.selectByFingerprint(fingerprint.value())).willReturn(Optional.empty());
-        given(alertRepository.insert(any(AlertEntity.class))).willAnswer(invocation -> {
-            AlertEntity inserted = invocation.getArgument(0, AlertEntity.class);
-            ReflectionTestUtils.setField(inserted, "id", 42L);
-            return 1;
-        });
+        given(alertRepository.insertIgnoreConflictReturningId(any(AlertEntity.class))).willReturn(null);
+        given(alertRepository.selectIdByFingerprint(fingerprint.value())).willReturn(null);
 
-        assertThat(persistenceService.recordDuplicateOrRecover(fingerprint, alert).alertId()).isEqualTo(42L);
+        assertThatThrownBy(() -> persistenceService.saveOrFind(fingerprint, alert))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining(fingerprint.value());
 
-        verify(alertRepository).insert(any(AlertEntity.class));
+        verifyNoInteractions(outboxRepository);
+    }
+
+    @Test
+    void save_or_find_propagates_outbox_failure_so_transaction_can_roll_back() {
+        IncomingAlert alert = incomingAlert();
+        AlertFingerprint fingerprint = AlertFingerprint.from(alert);
+        given(alertRepository.insertIgnoreConflictReturningId(any(AlertEntity.class))).willReturn(42L);
+        given(outboxRepository.insert(any(OutboxEventEntity.class)))
+            .willThrow(new IllegalStateException("outbox insert failed"));
+
+        assertThatThrownBy(() -> persistenceService.saveOrFind(fingerprint, alert))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("outbox insert failed");
+
+        verify(alertRepository).insertIgnoreConflictReturningId(any(AlertEntity.class));
         verify(outboxRepository).insert(any(OutboxEventEntity.class));
-        verifyNoInteractions(occurrenceRepository);
     }
 
     private IncomingAlert incomingAlert() {

@@ -1,0 +1,16 @@
+# 与 local 一起启用，基础设施及密钥只由 application-local.yml/.env 提供。
+spring:
+  kafka:
+    consumer:
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+    listener:
+      ack-mode: record
+
+opspilot:
+  event:
+    publisher-mode: cdc
+    cdc:
+      health-enabled: true
+      connect-url: ${OPSPILOT_KAFKA_CONNECT_URL:http://localhost:8083}
+      connector-name: opspilot-outbox-cdc

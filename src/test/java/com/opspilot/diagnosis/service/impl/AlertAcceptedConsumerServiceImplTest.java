@@ -2,6 +2,10 @@ package com.opspilot.diagnosis.service.impl;
 
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.times;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 
 import com.opspilot.diagnosis.repository.DiagnosisTaskRepository;
 import com.opspilot.diagnosis.entity.DiagnosisTaskEntity;
@@ -22,6 +26,21 @@ class AlertAcceptedConsumerServiceImplTest {
 
     @Mock
     private ProgressEventService progressEventService;
+
+    @Test
+    void business_failure_does_not_pre_mark_the_event_and_retry_executes_again() {
+        var service = new AlertAcceptedConsumerServiceImpl(diagnosisTaskRepository, progressEventService);
+        when(diagnosisTaskRepository.selectBySourceEventId(any())).thenReturn(Optional.empty());
+        when(diagnosisTaskRepository.insert(any(DiagnosisTaskEntity.class)))
+            .thenThrow(new IllegalStateException("database unavailable")).thenReturn(1);
+        var event = new AlertAcceptedEvent(UUID.randomUUID(), 42L, "checkout");
+
+        assertThatThrownBy(() -> service.consume(event)).isInstanceOf(IllegalStateException.class);
+        service.consume(event);
+
+        verify(diagnosisTaskRepository, times(2)).insert(any(DiagnosisTaskEntity.class));
+        verify(progressEventService).append(any(), eq("DIAGNOSIS_CREATED"), any());
+    }
 
     @Test
     void creates_initial_progress_event_through_progress_service() {

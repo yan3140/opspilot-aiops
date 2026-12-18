@@ -1,22 +1,30 @@
 package com.opspilot.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.opspilot.alert.config.AlertSuppressionProperties;
 import com.opspilot.alert.dto.AlertDecision;
+import com.opspilot.alert.dto.AlertSuppressionResult;
 import com.opspilot.alert.dto.IncomingAlert;
+import com.opspilot.alert.exception.AlertIngestionPendingException;
 import com.opspilot.alert.service.AlertIngestionService;
 import com.opspilot.alert.service.AlertSuppressionService;
+import com.opspilot.alert.service.impl.AlertSuppressionServiceImpl;
 import com.opspilot.alert.support.AlertFingerprint;
 import com.opspilot.event.config.KafkaTopics;
 import com.opspilot.event.entity.OutboxEventEntity;
 import com.opspilot.event.repository.OutboxEventRepository;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.UUID;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -44,10 +52,34 @@ class InfrastructureTest {
     private AlertSuppressionService alertSuppressionService;
 
     @Autowired
+    private AlertSuppressionServiceImpl alertSuppressionServiceImpl;
+
+    @Autowired
+    private AlertSuppressionProperties alertSuppressionProperties;
+
+    @Autowired
     private KafkaContainer kafkaContainer;
 
     @Autowired
     private OutboxEventRepository outboxEventRepository;
+
+    private final Set<String> createdStateKeys = new HashSet<>();
+    private final Set<String> createdAlertIdsForStatsCleanup = new HashSet<>();
+
+    @AfterEach
+    void tearDownRedisKeys() {
+        if (!createdStateKeys.isEmpty()) {
+            redisTemplate.delete(createdStateKeys);
+            createdStateKeys.clear();
+        }
+        if (!createdAlertIdsForStatsCleanup.isEmpty()) {
+            Object[] ids = createdAlertIdsForStatsCleanup.toArray();
+            redisTemplate.opsForHash().delete(alertSuppressionProperties.statsCountsKey(), ids);
+            redisTemplate.opsForHash().delete(alertSuppressionProperties.statsLastSeenKey(), ids);
+            redisTemplate.opsForSet().remove(alertSuppressionProperties.statsDirtyKey(), ids);
+            createdAlertIdsForStatsCleanup.clear();
+        }
+    }
 
     @Test
     void connects_to_local_data_infrastructure_and_applies_baseline_schema() throws Exception {
@@ -173,9 +205,11 @@ class InfrastructureTest {
 
     @Test
     void accepts_an_alert_and_writes_its_outbox_event_in_the_same_database_transaction() {
-        var result = alertIngestionService.ingest(IncomingAlert.sample(
-            "checkout-infrastructure", "prod", "HighLatency", Map.of("zone", "cn-a")
-        ));
+        IncomingAlert alert = IncomingAlert.sample(
+            "checkout-infrastructure-" + UUID.randomUUID(), "prod", "HighLatency", Map.of("zone", "cn-a")
+        );
+        createdStateKeys.add(alertSuppressionServiceImpl.stateKey(AlertFingerprint.from(alert)));
+        var result = alertIngestionService.ingest(alert);
 
         assertThat(jdbcTemplate.queryForObject(
             "select count(*) from alert where id = ?",
@@ -196,7 +230,7 @@ class InfrastructureTest {
     }
 
     @Test
-    void recovers_alert_and_outbox_when_redis_is_duplicate_but_postgres_has_no_alert() {
+    void blocks_in_flight_pending_fingerprint_with_503_exception_and_allows_takeover_after_rollback() {
         IncomingAlert alert = IncomingAlert.sample(
             "payment-recovery",
             "prod",
@@ -205,10 +239,22 @@ class InfrastructureTest {
             Map.of("zone", UUID.randomUUID().toString())
         );
         AlertFingerprint fingerprint = AlertFingerprint.from(alert);
+        createdStateKeys.add(alertSuppressionServiceImpl.stateKey(fingerprint));
 
-        // 模拟第一次请求已写入 Redis，但 PostgreSQL 事务最终失败并全部回滚。
-        assertThat(alertSuppressionService.suppress(fingerprint).decision()).isEqualTo(AlertDecision.ACCEPTED);
+        // 模拟第一次请求已占用 PENDING 租约但仍在写库。
+        AlertSuppressionResult pendingLease = alertSuppressionService.suppress(fingerprint);
+        assertThat(pendingLease.decision()).isEqualTo(AlertDecision.ACCEPTED);
 
+        assertThatThrownBy(() -> alertIngestionService.ingest(alert))
+            .isInstanceOf(AlertIngestionPendingException.class);
+        assertThat(jdbcTemplate.queryForObject(
+            "select count(*) from alert where fingerprint = ?",
+            Integer.class,
+            fingerprint.value()
+        )).isZero();
+
+        // 首条写库失败释放占位后，下一次投递可正常落库并写入首次 Outbox。
+        assertThat(alertSuppressionService.rollback(fingerprint, pendingLease.leaseToken())).isTrue();
         Long alertId = alertIngestionService.ingest(alert).alertId();
 
         assertThat(jdbcTemplate.queryForObject(
@@ -229,24 +275,27 @@ class InfrastructureTest {
     }
 
     @Test
-    void mybatis_plus_explicitly_updates_duplicate_alert_and_inserts_occurrence() {
+    void confirmed_duplicate_alert_returns_same_id_without_writing_synchronous_occurrence() {
         IncomingAlert alert = IncomingAlert.sample(
             "payment-duplicate", "prod", "HighLatency", Map.of("case", UUID.randomUUID().toString())
         );
+        createdStateKeys.add(alertSuppressionServiceImpl.stateKey(AlertFingerprint.from(alert)));
 
-        Long alertId = alertIngestionService.ingest(alert).alertId();
-        alertIngestionService.ingest(alert);
+        Long firstAlertId = alertIngestionService.ingest(alert).alertId();
+        createdAlertIdsForStatsCleanup.add(Long.toString(firstAlertId));
+        Long duplicateAlertId = alertIngestionService.ingest(alert).alertId();
 
+        assertThat(duplicateAlertId).isEqualTo(firstAlertId);
         assertThat(jdbcTemplate.queryForObject(
-            "select occurrence_count from alert where id = ?",
-            Long.class,
-            alertId
-        )).isEqualTo(2L);
+            "select count(*) from outbox_event where aggregate_id = ?",
+            Integer.class,
+            firstAlertId
+        )).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject(
             "select count(*) from alert_occurrence where alert_id = ?",
             Integer.class,
-            alertId
-        )).isEqualTo(1);
+            firstAlertId
+        )).isZero();
     }
 
     @Test

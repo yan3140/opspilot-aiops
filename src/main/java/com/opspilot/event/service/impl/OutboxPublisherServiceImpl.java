@@ -7,6 +7,7 @@ import com.opspilot.event.repository.OutboxEventRepository;
 import com.opspilot.event.service.OutboxPublisherService;
 import java.util.concurrent.TimeUnit;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +19,8 @@ import org.slf4j.LoggerFactory;
  * 仅在 Kafka broker 确认成功后标记 published，失败保留记录供下次调度重试。
  */
 @Service
+// CDC 与轮询只能选择一种发布机制；保留轮询供显式回滚及原有测试使用。
+@ConditionalOnProperty(name = "opspilot.event.publisher-mode", havingValue = "polling", matchIfMissing = true)
 public class OutboxPublisherServiceImpl implements OutboxPublisherService {
 
     private static final Logger LOG = LoggerFactory.getLogger(OutboxPublisherServiceImpl.class);

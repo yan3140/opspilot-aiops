@@ -35,12 +35,17 @@ class PgVectorRetrieverTest {
             document("101:00000000-0000-0000-0000-000000000001:0", 101L,
                 "00000000-0000-0000-0000-000000000001", 0.95),
             document("102:00000000-0000-0000-0000-000000000002:0", 102L,
-                "00000000-0000-0000-0000-000000000002", 0.99)
+                "00000000-0000-0000-0000-000000000002", 0.99),
+            document("101:00000000-0000-0000-0000-000000000003:0", 101L,
+                "00000000-0000-0000-0000-000000000003", 0.99)
         ));
         when(metrics.record(org.mockito.ArgumentMatchers.eq("vector"), any())).thenAnswer(invocation ->
             ((java.util.function.Supplier<?>) invocation.getArgument(1)).get()
         );
-        PgVectorRetriever retriever = new PgVectorRetriever(vectorStore, metrics);
+        var repository = org.mockito.Mockito.mock(com.opspilot.knowledge.repository.KnowledgeReadRepository.class);
+        when(repository.selectVectorVersionIds(java.util.Set.of("101")))
+            .thenReturn(List.of("00000000-0000-0000-0000-000000000001"));
+        PgVectorRetriever retriever = new PgVectorRetriever(vectorStore, metrics, repository);
 
         var candidates = retriever.retrieve(
             query(),
@@ -52,6 +57,7 @@ class PgVectorRetrieverTest {
         verify(vectorStore).similaritySearch(requestCaptor.capture());
         assertThat(requestCaptor.getValue().getQuery()).isEqualTo("订单接口延迟升高");
         assertThat(requestCaptor.getValue().getTopK()).isEqualTo(7);
+        assertThat(requestCaptor.getValue().getFilterExpression()).isNotNull();
         assertThat(requestCaptor.getValue().getSimilarityThreshold()).isEqualTo(0.72);
         assertThat(candidates).singleElement()
             .extracting(candidate -> candidate.documentId(), candidate -> candidate.documentVersionId(),

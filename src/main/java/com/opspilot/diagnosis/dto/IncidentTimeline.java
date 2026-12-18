@@ -14,7 +14,12 @@ public record IncidentTimeline(List<TimelineEntry> entries) {
         Instant observedAt,
         String evidenceId,
         EvidenceBundle.EvidenceSource source,
-        String description
+        String description,
+        double relevance
     ) {
+        public TimelineEntry(Instant observedAt, String evidenceId, EvidenceBundle.EvidenceSource source,
+                             String description) {
+            this(observedAt, evidenceId, source, description, 0);
+        }
     }
 }

@@ -39,9 +39,9 @@ public class PostgresKeywordRetriever implements KeywordRetriever {
                    similarity(COALESCE(chunk.metadata ->> 'source', ''), :needle)
                ) AS keyword_score,
                (
-                   chunk.content ILIKE ('%' || :needle || '%')
-                   OR COALESCE(chunk.metadata ->> 'title', '') ILIKE ('%' || :needle || '%')
-                   OR COALESCE(chunk.metadata ->> 'source', '') ILIKE ('%' || :needle || '%')
+                   chunk.content ILIKE :literalPattern ESCAPE '!'
+                   OR COALESCE(chunk.metadata ->> 'title', '') ILIKE :literalPattern ESCAPE '!'
+                   OR COALESCE(chunk.metadata ->> 'source', '') ILIKE :literalPattern ESCAPE '!'
                ) AS exact_match
           FROM knowledge_chunk chunk
           JOIN knowledge_document document
@@ -53,14 +53,14 @@ public class PostgresKeywordRetriever implements KeywordRetriever {
            AND version.status IN ('READY', 'PARTIAL_READY')
            AND version.keyword_availability = 'READY'
            AND (
-               chunk.content ILIKE ('%' || :needle || '%')
-               OR COALESCE(chunk.metadata ->> 'title', '') ILIKE ('%' || :needle || '%')
-               OR COALESCE(chunk.metadata ->> 'source', '') ILIKE ('%' || :needle || '%')
-               OR GREATEST(
+               chunk.content ILIKE :literalPattern ESCAPE '!'
+               OR COALESCE(chunk.metadata ->> 'title', '') ILIKE :literalPattern ESCAPE '!'
+               OR COALESCE(chunk.metadata ->> 'source', '') ILIKE :literalPattern ESCAPE '!'
+               OR (NOT :exactOnly AND GREATEST(
                    similarity(chunk.content, :needle),
                    similarity(COALESCE(chunk.metadata ->> 'title', ''), :needle),
                    similarity(COALESCE(chunk.metadata ->> 'source', ''), :needle)
-               ) >= :minimumSimilarity
+               ) >= :minimumSimilarity)
            )
          ORDER BY exact_match DESC, keyword_score DESC, chunk.id
          LIMIT :candidateK
@@ -93,6 +93,9 @@ public class PostgresKeywordRetriever implements KeywordRetriever {
         String needle = query.query().strip();
         MapSqlParameterSource parameters = new MapSqlParameterSource()
             .addValue("needle", needle)
+            .addValue("literalPattern", "%" + needle.replace("!", "!!").replace("%", "!%")
+                .replace("_", "!_") + "%")
+            .addValue("exactOnly", query.requestedMode() == com.opspilot.knowledge.core.retrieval.RetrievalMode.EXACT)
             .addValue("documentIds", scope.documentIds())
             .addValue("minimumSimilarity", MIN_SIMILARITY)
             .addValue("candidateK", candidateK);

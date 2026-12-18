@@ -53,10 +53,13 @@ public final class DefaultAdaptiveRetriever implements AdaptiveRetriever {
 
         RetrievalMode requestedMode = query.requestedMode();
         if (requestedMode == RetrievalMode.FULL_CONTEXT) {
+            if (!query.filters().containsKey("documentIds") || query.filters().get("documentIds").isBlank()) {
+                throw new IllegalArgumentException("FULL_CONTEXT requires explicit documentIds");
+            }
             return fullContextOrFallback(query, scope, reasons, startedAt);
         }
         if (requestedMode == RetrievalMode.EXACT) {
-            return keywordResult(query, scope, RetrievalMode.EXACT, reasons, startedAt);
+            return exactOrHybrid(query, scope, reasons, startedAt);
         }
         if (requestedMode == RetrievalMode.KEYWORD) {
             return keywordResult(query, scope, RetrievalMode.KEYWORD, reasons, startedAt);
@@ -66,15 +69,32 @@ public final class DefaultAdaptiveRetriever implements AdaptiveRetriever {
         }
         if (requestedMode == RetrievalMode.AUTO) {
             if (!exactSignalExtractor.extract(query.query()).isEmpty()) {
-                return keywordResult(query, scope, RetrievalMode.EXACT, reasons, startedAt);
+                return exactOrHybrid(query, scope, reasons, startedAt);
             }
-            List<KnowledgeChunk> context = fullContextSource.load(scope);
-            if (withinBudget(context, query)) {
-                return fullContextResult(query, context, reasons, startedAt);
-            }
-            reasons.add(DegradationReason.CONTEXT_BUDGET_EXCEEDED);
         }
         return hybridResult(query, scope, reasons, startedAt);
+    }
+
+    private RetrievalResult exactOrHybrid(RetrievalQuery query, KnowledgeBaseScope scope,
+                                          List<DegradationReason> reasons, long startedAt) {
+        var signals = exactSignalExtractor.extract(query.query());
+        var needles = signals.isEmpty() ? List.of(query.query())
+            : signals.stream().map(ExactSignal::value).distinct().toList();
+        var matches = new ArrayList<RetrievalCandidate>();
+        try {
+            for (String needle : needles) {
+                var exactQuery = new RetrievalQuery(query.knowledgeBaseId(), needle, query.queryContext(),
+                    query.filters(), RetrievalMode.EXACT, query.topK(), query.candidateK(), query.contextBudget(), query.traceId());
+                safeList(keywordRetriever.retrieve(exactQuery, scope, query.candidateK())).stream()
+                    .filter(RetrievalCandidate::exactMatch).forEach(matches::add);
+            }
+        } catch (RuntimeException exception) {
+            reasons.add(DegradationReason.KEYWORD_UNAVAILABLE);
+        }
+        if (!matches.isEmpty()) {
+            return result(query, RetrievalMode.EXACT, toCitations(matches), reasons, startedAt);
+        }
+        return withSelection(hybridResult(query, scope, reasons, startedAt), SelectionReason.EXACT_MISS_HYBRID);
     }
 
     private RetrievalResult fullContextOrFallback(RetrievalQuery query,
@@ -85,8 +105,7 @@ public final class DefaultAdaptiveRetriever implements AdaptiveRetriever {
         if (withinBudget(context, query)) {
             return fullContextResult(query, context, reasons, startedAt);
         }
-        reasons.add(DegradationReason.CONTEXT_BUDGET_EXCEEDED);
-        return hybridResult(query, scope, reasons, startedAt);
+        return withSelection(hybridResult(query, scope, reasons, startedAt), SelectionReason.FULL_CONTEXT_OVER_BUDGET);
     }
 
     private RetrievalResult fullContextResult(RetrievalQuery query,
@@ -101,9 +120,9 @@ public final class DefaultAdaptiveRetriever implements AdaptiveRetriever {
     }
 
     private boolean withinBudget(List<KnowledgeChunk> context, RetrievalQuery query) {
-        long tokens = 0;
+        long tokens = tokenCounter.countTokens(query.query());
         for (KnowledgeChunk chunk : context) {
-            tokens += tokenCounter.countTokens(chunk.content());
+            tokens += citationTokens(toCitation(chunk));
             if (tokens > query.contextBudget().availableInputTokens()) {
                 return false;
             }
@@ -187,8 +206,8 @@ public final class DefaultAdaptiveRetriever implements AdaptiveRetriever {
                         rrfConfig.keywordWeight(),
                         rrfConfig.vectorWeight(),
                         rrfConfig.rrfRankConstant(),
-                        query.topK(),
-                        rrfConfig.maxChunksPerDocument()));
+                        Math.max(1, keywordCandidates.size() + vectorCandidates.size()),
+                        Integer.MAX_VALUE));
         if (candidates.isEmpty()) {
             reasons.add(DegradationReason.NO_RESULT);
         }
@@ -211,14 +230,54 @@ public final class DefaultAdaptiveRetriever implements AdaptiveRetriever {
                                    List<KnowledgeCitation> citations,
                                    List<DegradationReason> reasons,
                                    long startedAt) {
+        var selectionReasons = new ArrayList<SelectionReason>();
+        if (selectedMode == RetrievalMode.FULL_CONTEXT) selectionReasons.add(SelectionReason.EXPLICIT_FULL_CONTEXT);
+        if (selectedMode == RetrievalMode.EXACT) selectionReasons.add(SelectionReason.EXACT_MATCH);
+        if (query.requestedMode() == RetrievalMode.AUTO && selectedMode == RetrievalMode.HYBRID)
+            selectionReasons.add(SelectionReason.DEFAULT_HYBRID);
+        // 服务等上下文只对候选加分，不改变允许检索的范围。相同分数保持召回顺序。
+        List<KnowledgeCitation> ranked = selectedMode == RetrievalMode.FULL_CONTEXT ? citations : citations.stream()
+            .sorted(java.util.Comparator.comparingDouble((KnowledgeCitation c) -> relevance(c, query)).reversed()).toList();
+        var selection = selectedMode == RetrievalMode.FULL_CONTEXT
+            ? new RankedContextSelector.Selection<>(ranked, false)
+            : RankedContextSelector.selectWithFacts(ranked,
+                query.contextBudget().availableInputTokens() - tokenCounter.countTokens(query.query()),
+                query.topK(), rrfConfig.maxChunksPerDocument(), KnowledgeCitation::chunkId,
+                KnowledgeCitation::documentId, KnowledgeCitation::content, this::citationTokens);
+        List<KnowledgeCitation> selected = selection.items();
+        if (selection.budgetTrimmed()) selectionReasons.add(SelectionReason.BUDGET_TRIMMED);
+        var failures = new ArrayList<>(reasons.stream().filter(r -> r != DegradationReason.NO_RESULT).distinct().toList());
+        if (selected.isEmpty()) {
+            selectionReasons.add(SelectionReason.NO_RESULT);
+            if (!ranked.isEmpty()) failures.add(DegradationReason.CONTEXT_BUDGET_EXCEEDED);
+        }
         return new RetrievalResult(
                 query.requestedMode(),
                 selectedMode,
-                citations,
-                !reasons.isEmpty(),
-                reasons,
+                selected,
+                !failures.isEmpty(),
+                failures,
                 (System.nanoTime() - startedAt) / 1_000_000,
-                query.traceId());
+                query.traceId(), selectionReasons);
+    }
+
+    private long citationTokens(KnowledgeCitation citation) {
+        return tokenCounter.countTokens(citation.toString()) + 8;
+    }
+
+    private double relevance(KnowledgeCitation citation, RetrievalQuery query) {
+        String text = (citation.title() + " " + citation.section() + " " + citation.content()).toLowerCase(java.util.Locale.ROOT);
+        long matches = List.of("service", "ruleName", "environment").stream()
+            .map(query.queryContext()::get).filter(v -> v != null && !v.isBlank())
+            .filter(v -> text.contains(v.toLowerCase(java.util.Locale.ROOT))).count();
+        return (citation.finalScore() == null ? 1.0 : citation.finalScore()) * (1 + 0.05 * matches);
+    }
+
+    private RetrievalResult withSelection(RetrievalResult result, SelectionReason reason) {
+        var selections = new ArrayList<>(result.selectionReasons());
+        selections.add(reason);
+        return new RetrievalResult(result.requestedMode(), result.selectedMode(), result.citations(), result.degraded(),
+            result.degradationReasons(), result.totalElapsedMillis(), result.traceId(), selections);
     }
 
     private List<RetrievalCandidate> safeList(List<RetrievalCandidate> candidates) {

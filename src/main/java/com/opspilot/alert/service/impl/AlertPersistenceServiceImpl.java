@@ -1,10 +1,8 @@
 package com.opspilot.alert.service.impl;
 
-import com.opspilot.alert.dto.AlertIngestionResult;
+import com.opspilot.alert.dto.AlertPersistenceResult;
 import com.opspilot.alert.dto.IncomingAlert;
 import com.opspilot.alert.entity.AlertEntity;
-import com.opspilot.alert.entity.AlertOccurrenceEntity;
-import com.opspilot.alert.repository.AlertOccurrenceRepository;
 import com.opspilot.alert.repository.AlertRepository;
 import com.opspilot.alert.service.AlertPersistenceService;
 import com.opspilot.alert.support.AlertFingerprint;
@@ -15,55 +13,42 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 告警持久化事务实现。
- * 独立 ServiceImpl 使每次数据库重试都经过 Spring 代理并开启一个全新事务，且不会重复执行 Redis Lua。
+ * 独立 ServiceImpl 使每次数据库重试都经过 Spring 代理并开启一个全新事务，且方法返回即代表事务已提交，
+ * 便于上层在事务提交后再安全回填 Redis CONFIRMED 状态。
  */
 @Service
 public class AlertPersistenceServiceImpl implements AlertPersistenceService {
 
     private final AlertRepository alertRepository;
-    private final AlertOccurrenceRepository alertOccurrenceRepository;
     private final OutboxEventRepository outboxEventRepository;
 
     public AlertPersistenceServiceImpl(
         AlertRepository alertRepository,
-        AlertOccurrenceRepository alertOccurrenceRepository,
         OutboxEventRepository outboxEventRepository
     ) {
         this.alertRepository = alertRepository;
-        this.alertOccurrenceRepository = alertOccurrenceRepository;
         this.outboxEventRepository = outboxEventRepository;
     }
 
-    /** 告警与 Outbox 必须在同一事务成功或回滚，不能出现只有一方落库。 */
-    @Override
-    @Transactional
-    public AlertIngestionResult saveAccepted(AlertFingerprint fingerprint, IncomingAlert alert) {
-        return saveAlertAndOutbox(fingerprint, alert);
-    }
-
     /**
-     * Redis 已判重但数据库无记录时，说明此前首次落库失败；此时重建主告警和 Outbox 恢复链路。
+     * 以 PostgreSQL 默认 READ COMMITTED + UNIQUE(fingerprint) 保证并发下只创建一条告警和一条首次 Outbox。
+     * 重复统计与明细不再在 Webhook 同步事务中写入；若 Outbox 插入失败，整个事务回滚。
      */
     @Override
     @Transactional
-    public AlertIngestionResult recordDuplicateOrRecover(AlertFingerprint fingerprint, IncomingAlert alert) {
-        return alertRepository.selectByFingerprint(fingerprint.value())
-            .map(existingAlert -> recordOccurrence(existingAlert, alert))
-            .orElseGet(() -> saveAlertAndOutbox(fingerprint, alert));
-    }
-
-    private AlertIngestionResult saveAlertAndOutbox(AlertFingerprint fingerprint, IncomingAlert alert) {
-        AlertEntity savedAlert = new AlertEntity(fingerprint, alert);
-        alertRepository.insert(savedAlert);
-        outboxEventRepository.insert(OutboxEventEntity.alertAccepted(savedAlert.id(), alert.service()));
-        return AlertIngestionResult.accepted(savedAlert.id());
-    }
-
-    private AlertIngestionResult recordOccurrence(AlertEntity existingAlert, IncomingAlert alert) {
-        existingAlert.recordDuplicate();
-        // JPA 脏检查已移除，聚合计数必须显式更新；两条 SQL 仍受同一事务保护。
-        alertRepository.updateById(existingAlert);
-        alertOccurrenceRepository.insert(new AlertOccurrenceEntity(existingAlert, alert));
-        return AlertIngestionResult.accepted(existingAlert.id());
+    public AlertPersistenceResult saveOrFind(AlertFingerprint fingerprint, IncomingAlert alert) {
+        AlertEntity candidate = new AlertEntity(fingerprint, alert);
+        Long insertedId = alertRepository.insertIgnoreConflictReturningId(candidate);
+        if (insertedId != null) {
+            // 仅实际插入新告警的路径创建首次 Outbox，二者处于同一事务边界。
+            outboxEventRepository.insert(OutboxEventEntity.alertAccepted(insertedId, alert.service()));
+            return AlertPersistenceResult.created(insertedId);
+        }
+        // 冲突时另一条并发事务可能刚提交，在 READ COMMITTED 下用下一条 SQL 读取最新已提交的 alertId。
+        Long existingId = alertRepository.selectIdByFingerprint(fingerprint.value());
+        if (existingId == null) {
+            throw new IllegalStateException("告警指纹唯一冲突后未查询到已有告警记录: " + fingerprint.value());
+        }
+        return AlertPersistenceResult.existing(existingId);
     }
 }

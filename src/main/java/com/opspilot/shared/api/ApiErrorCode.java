@@ -7,6 +7,7 @@ public enum ApiErrorCode {
     NOT_FOUND("NOT_FOUND", "请求的资源不存在", HttpStatus.NOT_FOUND),
     KNOWLEDGE_DOCUMENT_INVALID("KNOWLEDGE_DOCUMENT_INVALID", "知识文档不合法", HttpStatus.BAD_REQUEST),
     ALERT_RATE_LIMITED("ALERT_RATE_LIMITED", "告警接入速率超过限制", HttpStatus.TOO_MANY_REQUESTS),
+    ALERT_INGESTION_PENDING("ALERT_INGESTION_PENDING", "告警正在处理中，请稍后重试", HttpStatus.SERVICE_UNAVAILABLE),
     INTERNAL_ERROR("INTERNAL_ERROR", "系统内部错误", HttpStatus.INTERNAL_SERVER_ERROR);
 
     private final String code;

@@ -7,6 +7,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tag;
 import io.micrometer.core.instrument.Timer;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,11 +30,13 @@ public class OpsPilotMetrics {
 
     private final MeterRegistry registry;
     private final AtomicInteger modelInflight = new AtomicInteger(0);
+    private final AtomicLong alertStatsPending = new AtomicLong(0);
     private final Map<String, AtomicLong> kafkaLagGauges = new ConcurrentHashMap<>();
 
     public OpsPilotMetrics(MeterRegistry registry) {
         this.registry = registry;
         registry.gauge("opspilot_model_inflight", modelInflight);
+        registry.gauge("opspilot_alert_stats_pending", alertStatsPending);
         updateKafkaConsumerLag("alert.accepted.v1", "opspilot-diagnosis", 0);
     }
 
@@ -52,10 +55,61 @@ public class OpsPilotMetrics {
 
     public void recordAlertSuppressed(AlertDecision decision, IncomingAlert alert) {
         Counter.builder("opspilot_alerts_suppressed")
-            .description("Alerts suppressed by duplicate or rate-limit decisions")
+            .description("Alerts suppressed by duplicate, pending, or rate-limit decisions")
             .tag("decision", decision.name())
             .tag("service", tag(alert.service()))
             .tag("environment", tag(alert.environment()))
+            .register(registry)
+            .increment();
+    }
+
+    public void recordAlertBackfillFailure(IncomingAlert alert) {
+        Counter.builder("opspilot_alerts_backfill_failures")
+            .description("Confirmed alerts committed in PostgreSQL that failed to backfill Redis state")
+            .tag("service", tag(alert.service()))
+            .tag("environment", tag(alert.environment()))
+            .register(registry)
+            .increment();
+    }
+
+    public void recordAlertStatsRecordFailure(IncomingAlert alert) {
+        Counter.builder("opspilot_alert_stats_record_failures")
+            .description("Failed best-effort duplicate stats updates in Redis")
+            .tag("service", tag(alert.service()))
+            .tag("environment", tag(alert.environment()))
+            .register(registry)
+            .increment();
+    }
+
+    public void updateAlertStatsPending(long pendingCount) {
+        alertStatsPending.set(Math.max(0L, pendingCount));
+    }
+
+    public void recordAlertStatsFlushed(int alertCount, long totalDelta, Duration maxLag) {
+        if (alertCount > 0) {
+            Counter.builder("opspilot_alert_stats_flushed_alerts")
+                .description("Alert rows updated by async stats flush batches")
+                .register(registry)
+                .increment(alertCount);
+        }
+        if (totalDelta > 0) {
+            Counter.builder("opspilot_alert_stats_flushed_increments")
+                .description("Duplicate alert increments flushed to PostgreSQL")
+                .register(registry)
+                .increment(totalDelta);
+        }
+        Duration safeLag = maxLag == null || maxLag.isNegative() ? Duration.ZERO : maxLag;
+        Timer.builder("opspilot_alert_stats_lag")
+            .description("Observed lag between duplicate alert arrival and PostgreSQL stats flush")
+            .register(registry)
+            .record(safeLag);
+    }
+
+    public void recordAlertStatsFlushFailure(String stage, Throwable error) {
+        Counter.builder("opspilot_alert_stats_flush_failures")
+            .description("Failed async alert stats flush attempts")
+            .tag("stage", tag(stage))
+            .tag("exception", error == null ? UNKNOWN : error.getClass().getSimpleName())
             .register(registry)
             .increment();
     }

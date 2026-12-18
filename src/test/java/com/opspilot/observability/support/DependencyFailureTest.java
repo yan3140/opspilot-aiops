@@ -14,6 +14,7 @@ import com.opspilot.alert.dto.AlertSuppressionResult;
 import com.opspilot.alert.dto.IncomingAlert;
 import com.opspilot.alert.entity.AlertEntity;
 import com.opspilot.alert.service.AlertPersistenceService;
+import com.opspilot.alert.service.AlertStatsBufferService;
 import com.opspilot.alert.service.AlertSuppressionService;
 import com.opspilot.alert.service.impl.AlertIngestionServiceImpl;
 import com.opspilot.alert.support.AlertFingerprint;
@@ -70,6 +71,9 @@ class DependencyFailureTest {
     private AlertPersistenceService alertPersistenceService;
 
     @Mock
+    private AlertStatsBufferService alertStatsBufferService;
+
+    @Mock
     private DiagnosisTaskRepository taskRepository;
 
     @Mock
@@ -87,6 +91,7 @@ class DependencyFailureTest {
         var service = new AlertIngestionServiceImpl(
             alertSuppressionService,
             alertPersistenceService,
+            alertStatsBufferService,
             new TransientDatabaseRetryExecutor(),
             metrics
         );
@@ -135,6 +140,23 @@ class DependencyFailureTest {
         verify(evidenceRepository, atLeastOnce()).insert(any(DiagnosisEvidenceEntity.class));
         assertThat(metrics.registry().find("opspilot_diagnosis_duration").tag("status", "DEGRADED").timer().count())
             .isEqualTo(1);
+    }
+
+    @Test
+    void oversized_essential_context_degrades_without_calling_model() {
+        var client = org.mockito.Mockito.mock(AgentDiagnosisClient.class);
+        var metrics = new OpsPilotMetrics(new SimpleMeterRegistry());
+        var orchestrator = new DiagnosisOrchestratorImpl(workflow(client), metrics);
+        var task = DiagnosisTaskEntity.pending(AlertAcceptedEvent.create(123L, "checkout"));
+        var alert = new AlertEntity(new AlertFingerprint("budget"), IncomingAlert.sample(
+            "checkout", "demo", "HighLatency", Map.of("details", "x".repeat(40000))));
+
+        var output = orchestrator.diagnose(task, alert);
+
+        assertThat(output.degraded()).isTrue();
+        assertThat(task.status()).isEqualTo(DiagnosisStatus.DEGRADED);
+        verifyNoInteractions(client);
+        verify(resultRepository).insert(any(DiagnosisResultEntity.class));
     }
 
     private DiagnosisAgentGraphWorkflow workflow(AgentDiagnosisClient client) {

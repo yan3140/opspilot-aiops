@@ -22,11 +22,32 @@ class OpsPilotMetricsTest {
 
         metrics.recordAlertReceived(alert);
         metrics.recordAlertSuppressed(AlertDecision.DUPLICATE, alert);
+        metrics.recordAlertSuppressed(AlertDecision.PENDING, alert);
+        metrics.recordAlertBackfillFailure(alert);
+        metrics.recordAlertStatsRecordFailure(alert);
+        metrics.updateAlertStatsPending(5L);
+        metrics.recordAlertStatsFlushed(3, 12L, java.time.Duration.ofSeconds(8));
+        metrics.recordAlertStatsFlushFailure("persist", new IllegalStateException("db error"));
 
         assertThat(registry.find("opspilot_alerts_received").tag("service", "checkout").counter().count())
             .isEqualTo(1);
         assertThat(registry.find("opspilot_alerts_suppressed").tag("decision", "DUPLICATE").counter().count())
             .isEqualTo(1);
+        assertThat(registry.find("opspilot_alerts_suppressed").tag("decision", "PENDING").counter().count())
+            .isEqualTo(1);
+        assertThat(registry.find("opspilot_alerts_backfill_failures").tag("service", "checkout").counter().count())
+            .isEqualTo(1);
+        assertThat(registry.find("opspilot_alert_stats_record_failures").tag("service", "checkout").counter().count())
+            .isEqualTo(1);
+        assertThat(registry.find("opspilot_alert_stats_pending").gauge().value()).isEqualTo(5.0);
+        assertThat(registry.find("opspilot_alert_stats_flushed_alerts").counter().count()).isEqualTo(3.0);
+        assertThat(registry.find("opspilot_alert_stats_flushed_increments").counter().count()).isEqualTo(12.0);
+        assertThat(registry.find("opspilot_alert_stats_lag").timer().count()).isEqualTo(1L);
+        assertThat(registry.find("opspilot_alert_stats_flush_failures")
+            .tag("stage", "persist")
+            .tag("exception", "IllegalStateException")
+            .counter()
+            .count()).isEqualTo(1.0);
     }
 
     @Test

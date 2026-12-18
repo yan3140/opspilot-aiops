@@ -1,0 +1,43 @@
+name: opspilot-cdc
+
+services:
+  kafka-connect:
+    image: quay.io/debezium/connect:3.2.4.Final
+    restart: unless-stopped
+    environment:
+      BOOTSTRAP_SERVERS: ${CONNECT_BOOTSTRAP_SERVERS:-kafka:9092}
+      GROUP_ID: opspilot-connect
+      CONFIG_STORAGE_TOPIC: opspilot-connect-configs
+      OFFSET_STORAGE_TOPIC: opspilot-connect-offsets
+      STATUS_STORAGE_TOPIC: opspilot-connect-status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 1
+      KEY_CONVERTER: org.apache.kafka.connect.storage.StringConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      # 固定镜像支持 ServiceLoader，避免对全部插件执行高开销反射扫描。
+      CONNECT_PLUGIN_PATH: /kafka/connect
+      CONNECT_PLUGIN_DISCOVERY: service_load
+      ADVERTISED_HOST_NAME: kafka-connect
+      CONNECT_CONFIG_PROVIDERS: file
+      CONNECT_CONFIG_PROVIDERS_FILE_CLASS: org.apache.kafka.common.config.provider.FileConfigProvider
+      CONNECT_CONFIG_PROVIDERS_FILE_PARAM_ALLOWED_PATHS: /run/secrets/database.properties
+      HEAP_OPTS: -Xms128m -Xmx256m
+    ports:
+      - "${CONNECT_BIND_ADDRESS:-127.0.0.1}:8083:8083"
+    volumes:
+      - ./secrets/database.properties:/run/secrets/database.properties:ro,Z
+    networks:
+      - infrastructure
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8083/connectors >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+networks:
+  infrastructure:
+    external: true
+    name: ${OPSPILOT_DOCKER_NETWORK:-opspilot_default}

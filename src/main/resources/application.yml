@@ -8,6 +8,7 @@ spring:
   kafka:
     consumer:
       group-id: opspilot-diagnosis
+      enable-auto-commit: false
     listener:
       ack-mode: record
   profiles:
@@ -48,6 +49,22 @@ server:
   shutdown: graceful
 
 opspilot:
+  alert:
+    suppression:
+      requests-per-second-limit: 1000
+      pending-lease: 15s
+      confirmed-ttl: 5m
+      rate-key-prefix: "opspilot:alerts:rate:"
+      state-key-prefix: "opspilot:alerts:v2:state:"
+      stats-key-prefix: "opspilot:alerts:v2:stats:"
+    stats-flush:
+      enabled: true
+      interval: 15s
+      batch-size: 100
+      max-batches-per-run: 10
+  event:
+    # 正常启动默认走真实 CDC；轮询只通过显式配置用于回滚。
+    publisher-mode: cdc
   knowledge:
     retrieval:
       top-k: 5

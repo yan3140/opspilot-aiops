@@ -48,8 +48,20 @@ class WenwenResponsesAgentClientTest {
 
         assertThat(text).isEqualTo("{\"ok\":true}");
         wireMock.verify(postRequestedFor(urlEqualTo("/v1/responses"))
+            .withRequestBody(com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath("$.max_output_tokens", equalTo("1024")))
             .withHeader("Authorization", equalTo("Bearer test-key"))
             .withHeader("User-Agent", equalTo("curl/8.9.1")));
+    }
+
+    @Test
+    void rejectsOversizedRequestBeforeHttpOrRetry() {
+        assertThatThrownBy(() -> model().call(new Prompt(List.of(new SystemMessage("s"),
+            new UserMessage("异常".repeat(10000))))))
+            .isInstanceOfSatisfying(AgentClientException.class, e -> {
+                assertThat(e.retryable()).isFalse();
+                assertThat(e.getMessage()).contains("CONTEXT_BUDGET_EXCEEDED");
+            });
+        wireMock.verify(0, postRequestedFor(urlEqualTo("/v1/responses")));
     }
 
     @Test

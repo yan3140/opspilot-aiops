@@ -24,10 +24,13 @@ public class PgVectorRetriever implements VectorRetriever {
 
     private final VectorStore vectorStore;
     private final KnowledgeRetrievalMetrics metrics;
+    private final com.opspilot.knowledge.repository.KnowledgeReadRepository readRepository;
 
-    public PgVectorRetriever(VectorStore vectorStore, KnowledgeRetrievalMetrics metrics) {
+    public PgVectorRetriever(VectorStore vectorStore, KnowledgeRetrievalMetrics metrics,
+                             com.opspilot.knowledge.repository.KnowledgeReadRepository readRepository) {
         this.vectorStore = vectorStore;
         this.metrics = metrics;
+        this.readRepository = readRepository;
     }
 
     @Override
@@ -40,10 +43,15 @@ public class PgVectorRetriever implements VectorRetriever {
         KnowledgeBaseScope scope,
         int candidateK
     ) {
+        if (scope.documentIds().isEmpty()) return List.of();
+        var versions = readRepository.selectVectorVersionIds(scope.documentIds());
+        if (versions.isEmpty()) return List.of();
+        var filter = new org.springframework.ai.vectorstore.filter.FilterExpressionBuilder();
         SearchRequest request = SearchRequest.builder()
             .query(query.query())
             .topK(candidateK)
             .similarityThreshold(SIMILARITY_THRESHOLD)
+            .filterExpression(filter.in("documentVersionId", versions.toArray()).build())
             .build();
         List<Document> matches = vectorStore.similaritySearch(request);
         if (matches == null || matches.isEmpty()) {
@@ -52,6 +60,7 @@ public class PgVectorRetriever implements VectorRetriever {
         return java.util.stream.IntStream.range(0, matches.size())
             .mapToObj(index -> toCandidate(matches.get(index), index + 1, scope))
             .flatMap(java.util.Optional::stream)
+            .filter(candidate -> versions.contains(candidate.documentVersionId()))
             .limit(candidateK)
             .toList();
     }

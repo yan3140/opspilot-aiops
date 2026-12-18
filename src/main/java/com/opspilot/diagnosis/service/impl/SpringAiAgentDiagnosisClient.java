@@ -16,16 +16,26 @@ public class SpringAiAgentDiagnosisClient implements AgentDiagnosisClient {
 
     private final ChatClient chatClient;
     private final OpsPilotMetrics metrics;
+    private final com.opspilot.diagnosis.support.AgentContextBudget budget;
 
     public SpringAiAgentDiagnosisClient(ChatClient opsPilotAgentChatClient, OpsPilotMetrics metrics) {
+        this(opsPilotAgentChatClient, metrics, new com.opspilot.diagnosis.support.AgentContextBudget());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SpringAiAgentDiagnosisClient(ChatClient opsPilotAgentChatClient, OpsPilotMetrics metrics,
+                                        com.opspilot.diagnosis.support.AgentContextBudget budget) {
         this.chatClient = opsPilotAgentChatClient;
         this.metrics = metrics;
+        this.budget = budget;
     }
 
     @Override
     public String complete(String instructions, String input) {
+        budget.requireFits(instructions, input);
         return metrics.recordModelCall(() -> chatClient
-                .prompt(new Prompt(List.of(new SystemMessage(instructions), new UserMessage(input))))
+                .prompt(new Prompt(List.of(new SystemMessage(instructions), new UserMessage(input)),
+                    org.springframework.ai.chat.prompt.ChatOptions.builder().maxTokens(budget.outputTokens()).build()))
                 .call()
                 .content()
         );

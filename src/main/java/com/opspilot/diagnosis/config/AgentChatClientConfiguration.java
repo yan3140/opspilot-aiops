@@ -14,8 +14,9 @@ import org.springframework.context.annotation.Configuration;
 public class AgentChatClientConfiguration {
 
     @Bean
-    ChatModel opsPilotAgentChatModel(AgentModelProperties properties, AgentRetryExecutor retryExecutor) {
-        return new WenwenResponsesChatModel(properties, retryExecutor);
+    ChatModel opsPilotAgentChatModel(AgentModelProperties properties, AgentRetryExecutor retryExecutor,
+                                    com.opspilot.diagnosis.support.AgentContextBudget budget) {
+        return new WenwenResponsesChatModel(properties, retryExecutor, budget);
     }
 
     @Bean

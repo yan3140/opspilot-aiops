@@ -36,18 +36,14 @@ public class RecommendedActionGenerator {
         List<ScoredHypothesis> hypotheses,
         Set<String> evidenceIds
     ) {
-        String raw = agentClient.complete(
-            promptFactory.actionInstructions(evidenceIds),
-            promptFactory.actionInput(input, hypotheses)
-        );
+        var prompt = promptFactory.prepareActions(input, hypotheses, evidenceIds);
+        String raw = agentClient.complete(prompt.instructions(), prompt.input());
         try {
-            return parseAndValidate(raw, evidenceIds);
+            return parseAndValidate(raw, prompt.evidenceIds());
         } catch (AgentOutputException | AgentOutputValidationException exception) {
-            String repaired = agentClient.complete(
-                promptFactory.repairInstructions(evidenceIds),
-                promptFactory.repairInput(raw, exception.getMessage())
-            );
-            return parseAndValidate(repaired, evidenceIds);
+            var repair = promptFactory.prepareRepair(raw, exception.getMessage(), prompt.evidenceIds());
+            String repaired = agentClient.complete(repair.instructions(), repair.input());
+            return parseAndValidate(repaired, repair.evidenceIds());
         }
     }
 

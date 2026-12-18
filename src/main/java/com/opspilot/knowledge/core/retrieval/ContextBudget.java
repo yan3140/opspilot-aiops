@@ -10,7 +10,7 @@ public record ContextBudget(
         if (maxInputTokens < 0 || reservedOutputTokens < 0 || safetyMarginTokens < 0) {
             throw new IllegalArgumentException("token budget values must not be negative");
         }
-        if (availableInputTokens() < 0) {
+        if (reservedOutputTokens > maxInputTokens || safetyMarginTokens > maxInputTokens - reservedOutputTokens) {
             throw new IllegalArgumentException("reserved and safety tokens exceed max input tokens");
         }
     }

@@ -13,9 +13,11 @@ public record RetrievalResult(
         boolean degraded,
         List<DegradationReason> degradationReasons,
         long totalElapsedMillis,
-        String traceId
+        String traceId,
+        List<SelectionReason> selectionReasons
 ) {
     public RetrievalResult {
+        selectionReasons = List.copyOf(selectionReasons);
         Objects.requireNonNull(requestedMode, "requestedMode must not be null");
         Objects.requireNonNull(selectedMode, "selectedMode must not be null");
         citations = List.copyOf(Objects.requireNonNull(citations, "citations must not be null"));
@@ -26,5 +28,11 @@ public record RetrievalResult(
         if (Objects.requireNonNull(traceId, "traceId must not be null").isBlank()) {
             throw new IllegalArgumentException("traceId must not be blank");
         }
+    }
+
+    public RetrievalResult(RetrievalMode requestedMode, RetrievalMode selectedMode,
+                           List<KnowledgeCitation> citations, boolean degraded,
+                           List<DegradationReason> degradationReasons, long totalElapsedMillis, String traceId) {
+        this(requestedMode, selectedMode, citations, degraded, degradationReasons, totalElapsedMillis, traceId, List.of());
     }
 }

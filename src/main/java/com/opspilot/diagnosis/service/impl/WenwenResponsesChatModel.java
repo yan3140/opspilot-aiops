@@ -33,19 +33,33 @@ public class WenwenResponsesChatModel implements ChatModel {
     private final AgentRetryExecutor retryExecutor;
     private final RestClient restClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final com.opspilot.diagnosis.support.AgentContextBudget budget;
 
     public WenwenResponsesChatModel(AgentModelProperties properties, AgentRetryExecutor retryExecutor) {
         this(properties, retryExecutor, createRestClient(properties));
     }
 
+    public WenwenResponsesChatModel(AgentModelProperties properties, AgentRetryExecutor retryExecutor,
+                                    com.opspilot.diagnosis.support.AgentContextBudget budget) {
+        this(properties, retryExecutor, createRestClient(properties), budget);
+    }
+
     WenwenResponsesChatModel(AgentModelProperties properties, AgentRetryExecutor retryExecutor, RestClient restClient) {
+        this(properties, retryExecutor, restClient, new com.opspilot.diagnosis.support.AgentContextBudget());
+    }
+
+    WenwenResponsesChatModel(AgentModelProperties properties, AgentRetryExecutor retryExecutor, RestClient restClient,
+                            com.opspilot.diagnosis.support.AgentContextBudget budget) {
         this.properties = properties;
         this.retryExecutor = retryExecutor;
         this.restClient = restClient;
+        this.budget = budget;
     }
 
     @Override
     public ChatResponse call(Prompt prompt) {
+        // 在重试器外拒绝预算错误，避免不可恢复请求重复发送。
+        budget.requireFits(systemText(prompt), userText(prompt));
         String content = retryExecutor.execute(() -> doComplete(prompt));
         return new ChatResponse(
             List.of(new Generation(new AssistantMessage(content))),
@@ -59,6 +73,7 @@ public class WenwenResponsesChatModel implements ChatModel {
                 "model", properties.model(),
                 "instructions", systemText(prompt),
                 "input", userText(prompt),
+                "max_output_tokens", budget.outputTokens(),
                 "reasoning", Map.of("effort", properties.reasoningEffort()),
                 "stream", properties.stream(),
                 "store", properties.store()

@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+    PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+    "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.opspilot.alert.repository.AlertRepository">
+
+    <!--
+      依赖 alert.fingerprint 唯一约束执行 PostgreSQL 幂等插入。
+      使用 <select> 接收 RETURNING id 结果集：实际插入新行返回自增 id，唯一冲突触发 DO NOTHING 返回 null。
+      显式关闭二级缓存并刷新一级缓存，避免同一事务内 MyBatis 缓存干扰并发可见性。
+    -->
+    <select id="insertIgnoreConflictReturningId" resultType="java.lang.Long" flushCache="true" useCache="false">
+        INSERT INTO alert (
+            fingerprint,
+            service,
+            environment,
+            rule_name,
+            labels,
+            occurrence_count,
+            created_at,
+            last_seen_at
+        )
+        VALUES (
+            #{alert.fingerprint},
+            #{alert.service},
+            #{alert.environment},
+            #{alert.ruleName},
+            #{alert.labels, typeHandler=com.opspilot.shared.persistence.JsonbTypeHandler},
+            #{alert.occurrenceCount},
+            #{alert.createdAt},
+            #{alert.lastSeenAt}
+        )
+        ON CONFLICT (fingerprint) DO NOTHING
+        RETURNING id
+    </select>
+
+    <!--
+      在发生指纹唯一冲突后，于 PostgreSQL 默认 READ COMMITTED 下以独立语句读取已有告警 id。
+      flushCache="true" 确保总是获取当前语句最新快照，而非命中 SqlSession 一级缓存。
+    -->
+    <select id="selectIdByFingerprint" resultType="java.lang.Long" flushCache="true" useCache="false">
+        SELECT id
+        FROM alert
+        WHERE fingerprint = #{fingerprint}
+    </select>
+
+    <!--
+      后台异步小批次合并更新重复告警次数与最近接收时间：
+      - occurrence_count 在数据库侧原子累加，消除 Java 读-改-写丢增量；
+      - last_seen_at 使用 GREATEST 保证单调不回退；
+      - 显式 CAST 避免 PostgreSQL VALUES 虚表类型推导歧义。
+    -->
+    <update id="batchIncrementOccurrenceStats">
+        UPDATE alert AS a
+        SET occurrence_count = a.occurrence_count + v.delta,
+            last_seen_at = GREATEST(a.last_seen_at, v.last_seen_at)
+        FROM (
+            VALUES
+            <foreach collection="deltas" item="item" separator=",">
+                (
+                    CAST(#{item.alertId} AS BIGINT),
+                    CAST(#{item.delta} AS BIGINT),
+                    CAST(#{item.lastSeenAt} AS TIMESTAMPTZ)
+                )
+            </foreach>
+        ) AS v(alert_id, delta, last_seen_at)
+        WHERE a.id = v.alert_id
+    </update>
+</mapper>

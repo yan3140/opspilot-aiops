@@ -207,7 +207,8 @@ class KnowledgeVectorStoreIntegrationTest {
         ).process(tasks.getFirst());
 
         RetrievalQuery fullContextQuery = new RetrievalQuery(
-            "opspilot", "连接池故障", java.util.Map.of(), java.util.Map.of(), RetrievalMode.FULL_CONTEXT,
+            "opspilot", "连接池故障", java.util.Map.of(),
+            java.util.Map.of("documentIds", Long.toString(imported.documentId())), RetrievalMode.FULL_CONTEXT,
             5, 10, new ContextBudget(8_192, 1_024, 512), "full-context-trace"
         );
         var fullContext = retriever.retrieve(fullContextQuery);
@@ -234,7 +235,7 @@ class KnowledgeVectorStoreIntegrationTest {
             "file",
             "checkout-runbook.md",
             "text/markdown",
-            "# Checkout runbook\nHigh latency investigation starts with connection-pool saturation."
+            "# Checkout runbook\ncheckout HighLatency prod: High latency investigation starts with connection-pool saturation."
                 .getBytes(StandardCharsets.UTF_8)
         );
         KnowledgeDocumentImportResult imported = documentService.importDocument(file);
@@ -253,7 +254,7 @@ class KnowledgeVectorStoreIntegrationTest {
             assertThat(record.metadata()).containsEntry("documentId", Long.toString(imported.documentId()))
                 .containsEntry("documentVersionId", imported.versionId().toString())
                 .containsEntry("requestedMode", "AUTO")
-                .containsEntry("selectedMode", "FULL_CONTEXT")
+                .containsEntry("selectedMode", "HYBRID")
                 .containsEntry("degraded", "false")
         );
     }

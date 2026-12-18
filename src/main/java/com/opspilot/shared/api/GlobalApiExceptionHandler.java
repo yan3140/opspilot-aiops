@@ -1,5 +1,6 @@
 package com.opspilot.shared.api;
 
+import com.opspilot.alert.exception.AlertIngestionPendingException;
 import com.opspilot.alert.exception.AlertRateLimitedException;
 import com.opspilot.knowledge.exception.InvalidKnowledgeDocumentException;
 import java.util.LinkedHashMap;
@@ -20,6 +21,11 @@ public class GlobalApiExceptionHandler {
     @ExceptionHandler(AlertRateLimitedException.class)
     public ResponseEntity<ApiResponse<Void>> handleRateLimit(AlertRateLimitedException exception) {
         return failure(ApiErrorCode.ALERT_RATE_LIMITED, null);
+    }
+
+    @ExceptionHandler(AlertIngestionPendingException.class)
+    public ResponseEntity<ApiResponse<Void>> handlePending(AlertIngestionPendingException exception) {
+        return failure(ApiErrorCode.ALERT_INGESTION_PENDING, null);
     }
 
     @ExceptionHandler(InvalidKnowledgeDocumentException.class)

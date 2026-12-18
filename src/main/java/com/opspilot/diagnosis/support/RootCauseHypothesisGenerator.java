@@ -31,18 +31,14 @@ public class RootCauseHypothesisGenerator {
     }
 
     public List<RootCauseHypothesis> generate(AgentDiagnosisInput input, Set<String> evidenceIds) {
-        String raw = agentClient.complete(
-            promptFactory.hypothesisInstructions(evidenceIds),
-            promptFactory.hypothesisInput(input)
-        );
+        var prompt = promptFactory.prepareHypotheses(input, evidenceIds);
+        String raw = agentClient.complete(prompt.instructions(), prompt.input());
         try {
-            return parseAndValidate(raw, evidenceIds);
+            return parseAndValidate(raw, prompt.evidenceIds());
         } catch (AgentOutputException | AgentOutputValidationException exception) {
-            String repaired = agentClient.complete(
-                promptFactory.repairInstructions(evidenceIds),
-                promptFactory.repairInput(raw, exception.getMessage())
-            );
-            return parseAndValidate(repaired, evidenceIds);
+            var repair = promptFactory.prepareRepair(raw, exception.getMessage(), prompt.evidenceIds());
+            String repaired = agentClient.complete(repair.instructions(), repair.input());
+            return parseAndValidate(repaired, repair.evidenceIds());
         }
     }
 
